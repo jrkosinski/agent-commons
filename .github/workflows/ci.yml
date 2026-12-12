@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # The release workflow runs CI on the tagged commit before it builds anything.
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run. Runs on main all finish, each commit with
+# its own result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Lint, format, types, secrets and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, for the secret scan.
+          fetch-depth: 0
+      # uv's version comes from required-version in pyproject.toml.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+      - name: Lock file matches pyproject.toml
+        run: uv lock --check
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Every pre-commit hook on every file
+        run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
+      # Runs whatever happened to the hooks: a formatting slip mustn't hide a leaked key.
+      - name: No secrets in any commit
+        if: ${{ !cancelled() }}
+        run: uv run --frozen pre-commit run gitleaks-history --hook-stage manual
+      - name: The wheel builds and ships its type information
+        run: |
+          uv build --wheel --out-dir dist
+          uv run --frozen python -m zipfile -l dist/*.whl | grep -q "agent_commons/py.typed"
+
+  tests:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      - name: Tests with coverage
+        run: uv run --frozen pytest --cov --cov-report=term-missing
+      - name: Coverage in the job summary
+        run: uv run --frozen coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"

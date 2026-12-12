@@ -1,0 +1,71 @@
+"""The backend registry: what runs an agent, found by entry point.
+
+A backend is any object with a `name` and a `run`. Packages register one under the entry point
+group `agent_commons.backends`, the name as the key and a class or factory taking no arguments as
+the value. `backends()` reads the group once per process.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from functools import cache
+from importlib.metadata import entry_points
+from typing import Protocol, runtime_checkable
+
+from .spec import AgentSpec, Capability
+from .turn import Message, Turn
+
+ENTRY_POINT_GROUP = "agent_commons.backends"
+
+
+@runtime_checkable
+class Backend(Protocol):
+    """What runs an agent for one turn."""
+
+    @property
+    def name(self) -> str:
+        """The name a spec's `backend` field uses."""
+        ...
+
+    def run(
+        self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]
+    ) -> Turn:
+        """Run the agent the spec describes on the messages so far, with these tools on offer.
+
+        `tools` are capabilities granted for this turn beyond the spec's own: the conversation's
+        actions, say. A backend that can't offer tools ignores them.
+        """
+        ...
+
+
+class UnknownBackend(LookupError):
+    """A spec names a backend no installed package provides."""
+
+    def __init__(self, name: str, known: Sequence[str]) -> None:
+        self.name = name
+        self.known = tuple(known)
+        listed = ", ".join(self.known) if self.known else "none"
+        super().__init__(f"no backend named {name!r} is installed (installed: {listed})")
+
+
+@cache
+def backends() -> dict[str, Backend]:
+    """Every installed backend by name. A plugin that fails to load is skipped, not fatal."""
+    found: dict[str, Backend] = {}
+    for entry in entry_points(group=ENTRY_POINT_GROUP):
+        try:
+            factory = entry.load()
+            candidate = factory()
+        except Exception:  # a broken plugin mustn't take the others down
+            continue
+        if isinstance(candidate, Backend):
+            found[entry.name] = candidate
+    return found
+
+
+def backend(name: str) -> Backend:
+    """The installed backend with this name, or `UnknownBackend`."""
+    try:
+        return backends()[name]
+    except KeyError:
+        raise UnknownBackend(name, sorted(backends())) from None

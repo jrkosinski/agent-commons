@@ -1,0 +1,11 @@
+# A scripted agent: says its lines in order and calls no model. For demos and dry runs.
+name: greeter
+backend: scripted
+description: Greets, then asks after the weather, then leaves.
+instructions: |
+  You are friendly and brief.
+options:
+  lines:
+    - "Hello, everyone."
+    - "How is the weather where you are?"
+    - "Good talking to you all. Goodbye."

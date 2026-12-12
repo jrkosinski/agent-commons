@@ -1,0 +1,35 @@
+# Weekly, one pull request per ecosystem, and a release has to be a week old before it's proposed.
+# Security fixes don't wait for either: Dependabot security updates, a repo setting, sends them as
+# soon as an advisory is published.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      python-packages:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # The hooks pinned to commits in .pre-commit-config.yaml: pre-commit's file checks and gitleaks.
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      pre-commit-hooks:
+        patterns: ["*"]

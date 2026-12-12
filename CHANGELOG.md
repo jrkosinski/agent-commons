@@ -1,0 +1,29 @@
+# Changelog
+
+Every release, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). The release workflow publishes a version's section as
+its GitHub release notes.
+
+## [Unreleased]
+
+Nothing yet.
+
+## [0.0.1] - 2026-12-12
+
+The first version, as the repo started.
+
+### Added
+
+- The spec: pydantic-ai's `AgentSpec` shape read strictly, with `backend` and `options` added
+- The interface: `load(path)` and `agent.run(messages, tools)`, with `Message`, `Turn`, `Action`
+  and `Usage`
+- Backends as plugins under the entry point group `agent_commons.backends`, and `UnknownBackend`
+  naming the installed ones when a spec asks for one that isn't
+- The `scripted` backend, which replays lines from the spec and calls no model
+- The `agent-commons` command: `check`, `backends` and `run`
+- The tooling: uv, ruff, mypy strict, pytest with the network blocked, pre-commit with gitleaks,
+  CI on every pull request, Dependabot, and a tag-driven release through trusted publishing
+
+[Unreleased]: https://github.com/jrkosinski/agent-commons/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/jrkosinski/agent-commons/releases/tag/v0.0.1

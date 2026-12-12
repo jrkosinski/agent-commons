@@ -1,0 +1,72 @@
+"""The `agent-commons` command: check specs, list backends, run one turn."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+
+from .agent import agent_from
+from .registry import UnknownBackend, backend, backends
+from .spec import SpecError, read_spec
+from .turn import Message
+
+
+def _check(paths: Sequence[str]) -> int:
+    failed = 0
+    for path in paths:
+        try:
+            spec = read_spec(path)
+            backend(spec.backend)
+        except (SpecError, UnknownBackend) as error:
+            print(f"{path}: {error}", file=sys.stderr)
+            failed += 1
+            continue
+        model = f" on {spec.model}" if spec.model else ""
+        print(f"{path}: {spec.name}, backend {spec.backend}{model}")
+    return 1 if failed else 0
+
+
+def _backends() -> int:
+    for name, installed in sorted(backends().items()):
+        print(f"{name}\t{type(installed).__module__}.{type(installed).__qualname__}")
+    return 0
+
+
+def _run(path: str, prompt: str, speaker: str) -> int:
+    try:
+        agent = agent_from(read_spec(path))
+    except (SpecError, UnknownBackend) as error:
+        print(f"{path}: {error}", file=sys.stderr)
+        return 1
+    turn = agent.run([Message(speaker, prompt)])
+    print(turn.text)
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    """The command line."""
+    top = argparse.ArgumentParser(prog="agent-commons", description=__doc__)
+    commands = top.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="read specs and say whether each can run")
+    check.add_argument("spec", nargs="+", help="spec files")
+    commands.add_parser("backends", help="list the installed backends")
+    run = commands.add_parser("run", help="give an agent one message and print its reply")
+    run.add_argument("spec", help="the agent's spec file")
+    run.add_argument("prompt", help="what to say to it")
+    run.add_argument("--as", dest="speaker", default="user", help="who says it (default: user)")
+    return top
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command line. Returns the exit code."""
+    args = parser().parse_args(argv)
+    if args.command == "check":
+        return _check(args.spec)
+    if args.command == "backends":
+        return _backends()
+    return _run(args.spec, args.prompt, args.speaker)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

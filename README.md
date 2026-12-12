@@ -1,0 +1,147 @@
+# Agent Commons
+
+[![CI](https://github.com/jrkosinski/agent-commons/actions/workflows/ci.yml/badge.svg)](https://github.com/jrkosinski/agent-commons/actions/workflows/ci.yml)
+
+Builds an agent from one YAML spec and runs it for a turn, whatever runs it underneath.
+
+```python
+from agent_commons import Message, load
+
+agent = load("agents/skeptic/agent.yaml")
+turn = agent.run([Message("host", "Is the earth round?")])
+print(turn.text, turn.actions, turn.usage)
+```
+
+The spec is [pydantic-ai's `AgentSpec`](https://pydantic.dev/docs/ai/core-concepts/agent-spec/)
+shape with one field added, `backend`, which names what runs the agent. A backend is a plugin: a
+desire-paths context pod, headless Claude Code, pydantic-ai itself, a remote agent over A2A. This
+package ships one, `scripted`, which replays lines from the spec and calls no model. The others
+come in pull requests from here.
+
+The package does one thing. It doesn't serve an agent over MCP or A2A, schedule anything, forward
+tokens or fetch specs from a repository; whoever needs those builds them on top. `docs/decisions/0001`
+says why.
+
+## Status
+
+The spec, the interface, the registry and the `scripted` backend work, with a command line. No
+backend that calls a model is shipped yet.
+
+Install with `pip install agentcommons` once it's on PyPI; the repo is `agent-commons`, and PyPI
+had that name already (`docs/decisions/0004`).
+
+## The Spec
+
+One YAML file per agent. `name` and `instructions` are required; everything else has a default.
+
+```yaml
+name: skeptic
+backend: claude                 # what runs it; pydantic-ai when left out
+model: haiku                    # in the backend's own terms
+description: Doubts every claim until it has a source.
+instructions: |
+  You doubt every claim until someone gives a source for it.
+capabilities:                   # as pydantic-ai writes them: one key, the kind
+  - MCP:
+      command: pod-server
+      args: [../pods/shop-data]
+      id: shop-data
+options:                        # the backend's own settings; the spec doesn't look inside
+  effort: low
+```
+
+A spec without `backend` is a plain pydantic-ai spec and means the `pydantic-ai` backend. An
+unknown top-level key is refused. JSON parses too. `examples/` has a scripted agent and a pydantic-ai
+one.
+
+## The Interface
+
+```python
+agent = load(path)  # read the spec, find its backend
+turn = agent.run(messages, tools=())  # one turn
+```
+
+`messages` is the conversation so far: `Message(speaker, content)`, where the speaker is a name. A
+conversation among several agents has no fixed roles, and each backend maps speakers to its model's
+roles itself. `tools` are capabilities granted for this turn beyond the spec's own, the conversation's
+actions, say.
+
+`turn` has the text, the actions taken (`Action(tool, input, output, ok)`), the tokens spent
+(`Usage`) and the model that ran. That's the whole surface.
+
+## Backends
+
+A backend is any object with a `name` and a `run(spec, messages, tools) -> Turn`. Packages
+register one under the entry point group `agent_commons.backends`:
+
+```toml
+[project.entry-points."agent_commons.backends"]
+claude = "my_package.claude:ClaudeBackend"
+```
+
+`agent-commons backends` lists what's installed, `backends()` returns them by name, and a spec
+naming one that isn't installed is refused with `UnknownBackend`, which names the ones that are. A
+plugin that fails to import is skipped, and the rest still load.
+
+| Backend | Runs the agent as | Status |
+|---|---|---|
+| `scripted` | Replays `options.lines`, one per turn; no model | Shipped |
+| `claude` | Headless Claude Code, confined to the spec's tools | Planned |
+| `pydantic-ai` | `Agent.from_file`, the model through any provider pydantic-ai knows | Planned |
+| `pod` | A desire-paths context pod: the messages become an `ask` | Planned |
+| `a2a` | A remote agent through its agent card | Planned |
+
+## Command Line
+
+```sh
+agent-commons check agents/*/agent.yaml      # each spec: its name and backend, or what's wrong
+agent-commons backends                        # the installed backends
+agent-commons run examples/greeter/agent.yaml "welcome" --as host
+```
+
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync
+uv run pre-commit install
+
+uv run pytest                      # tests, with network access blocked
+uv run mypy                        # types, strict
+uv run ruff check                  # lint
+uv run ruff format                 # formatting
+uv run pre-commit run --all-files  # lint, formatting, types, file checks, staged secrets
+uv run pre-commit run gitleaks-history --hook-stage manual  # secrets in every commit
+```
+
+The secret scan is gitleaks, which pre-commit builds the first time it runs, with a Go toolchain it
+downloads for the purpose.
+
+CI runs the hooks, scans every commit in the history for secrets, builds the wheel and runs the
+tests on every pull request, across the supported Python versions. Dependabot proposes dependency
+updates weekly, and security fixes as soon as they're published.
+
+`CONTRIBUTING.md` says how a change gets in, and which rules the checks hold it to.
+
+## Releasing
+
+1. In a pull request, run `uv version X.Y.Z`, which sets the version in both `pyproject.toml` and
+   `uv.lock`, and give the version a section in `CHANGELOG.md`
+2. Once it's merged, tag main and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   ```
+
+The tag starts the release workflow. It runs CI on the tagged commit, and refuses a tag on a commit
+that isn't on main, a tag that doesn't match the version, and a version with no changelog notes.
+Then it builds the package, checks its metadata, publishes it to PyPI through trusted publishing,
+and creates the GitHub release with the changelog section as its notes. `docs/decisions/0003` says
+why it works this way. PyPI has to know the publisher before the first release: project
+`agentcommons`, this repo, workflow `release.yml`, environment `pypi`.
+
+## License
+
+MIT.
