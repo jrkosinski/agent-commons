@@ -5,6 +5,14 @@ a change answers it.
 
 ## 2026-12-13
 
+- **The claude backend's dependency, settled.** The command builder is adapted from context-pods'
+  `claude.py` into the backend. context-pods isn't on PyPI, and a git dependency would keep
+  agentcommons off it. The two copies can drift; when context-pods is published, the backend could
+  depend on it instead
+- **A long conversation through the claude backend.** The whole transcript goes in on every turn,
+  as text, with no caching across turns. Fine for short moots; a long one will want a window or
+  Claude Code's session resume
+
 - **The first real model call hasn't happened.** The pydantic-ai backend is tested on pydantic-ai's
   `TestModel` and `FunctionModel`; a call to Anthropic needs `ANTHROPIC_API_KEY` in the environment
   and `agent-commons run examples/skeptic/agent.yaml "Is the earth round?" --as host`
@@ -22,8 +30,5 @@ a change answers it.
   protection is switched on, which needs the first CI run so the check names exist
 - **PyPI's trusted publisher isn't set up.** The release workflow is ready; PyPI has to be told
   the project (`agentcommons`), the repo, the workflow and the environment before the first tag
-- **The `claude` backend's dependency.** The headless Claude Code command builder it wants exists
-  in context-pods (`context_pods.claude`), which brings Postgres and SQL dependencies with it. Copy
-  the small module, or make context-pods an optional extra
 - **Trace ids.** `Turn` reports no trace. The conversation platform assigns spans itself; a
   backend that produces its own trace (a pod's `ask` does) has nowhere to put it yet

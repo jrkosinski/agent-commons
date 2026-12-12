@@ -34,6 +34,7 @@ agent-commons = "agent_commons.cli:main"
 [project.entry-points."agent_commons.backends"]
 scripted = "agent_commons.backends.scripted:ScriptedBackend"
 pydantic-ai = "agent_commons.backends.pydantic_ai_backend:PydanticAIBackend"
+claude = "agent_commons.backends.claude_code:ClaudeCodeBackend"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]

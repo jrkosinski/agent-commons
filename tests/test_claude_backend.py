@@ -1,0 +1,440 @@
+"""The claude backend, on a stand-in `claude` binary."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_commons import (
+    Action,
+    BackendUnavailable,
+    Message,
+    SpecError,
+    TurnFailed,
+    Usage,
+    agent_from,
+    backend,
+    check_spec,
+    parse_spec,
+)
+from agent_commons.backends import claude_code
+from agent_commons.backends.claude_code import (
+    BINARY_ENV,
+    CONVERSATION_NOTE,
+    NEVER,
+    READ_TOOLS,
+    ClaudeCodeBackend,
+    command,
+    find_binary,
+    prompt,
+)
+from fake_claude import FLAGS, fake_claude, result_event
+
+CONVERSATION = [
+    Message("host", "Begin."),
+    Message("poet", "Hello, moss."),
+    Message("skeptic", "Source?"),
+    Message("poet", "The dew."),
+]
+
+
+def spec_of(**fields: Any) -> Any:
+    return parse_spec(
+        {"name": "skeptic", "backend": "claude", "instructions": "Doubt everything.", **fields}
+    )
+
+
+def run_recorded(
+    tmp_path: Path, spec: Any, messages: list[Message] = CONVERSATION, **fake: Any
+) -> tuple[Any, dict[str, Any]]:
+    record = tmp_path / "run.json"
+    binary = fake_claude(tmp_path, result=fake.pop("result", result_event()), record=record, **fake)
+    turn = ClaudeCodeBackend(binary=binary).run(spec, messages, ())
+    return turn, json.loads(record.read_text(encoding="utf-8"))
+
+
+def flag_value(argv: list[str], flag: str) -> str:
+    return argv[argv.index(flag) + 1]
+
+
+def test_the_backend_is_installed() -> None:
+    assert backend("claude").name == "claude"
+
+
+def test_a_turn_reads_the_result(tmp_path: Path) -> None:
+    turn, _ = run_recorded(tmp_path, spec_of())
+    assert turn.text == "A canned reply."
+    assert turn.usage == Usage(input_tokens=35, output_tokens=7)  # input counts the cache too
+    assert turn.model == "claude-haiku-5-5"
+    assert turn.actions == ()
+
+
+def test_the_model_falls_back_to_the_specs_then_the_backends_name(tmp_path: Path) -> None:
+    turn, _ = run_recorded(tmp_path, spec_of(model="haiku"), result=result_event(model=None))
+    assert turn.model == "haiku"
+    turn, _ = run_recorded(tmp_path, spec_of(), result=result_event(model=None))
+    assert turn.model == "claude"
+
+
+def test_the_command_is_confined(tmp_path: Path) -> None:
+    _, run = run_recorded(tmp_path, spec_of())
+    argv = run["argv"]
+    assert argv[:4] == ["-p", "--output-format", "stream-json", "--verbose"]
+    assert "--restricted" in argv
+    assert "--no-session-persistence" in argv
+    assert "--strict-mcp-config" in argv
+    assert json.loads(flag_value(argv, "--mcp-config")) == {"mcpServers": {}}
+    assert flag_value(argv, "--tools") == ""
+    disallowed = argv[argv.index("--disallowedTools") + 1 : argv.index("--system-prompt")]
+    assert set(disallowed) == {*NEVER, *READ_TOOLS}
+    assert "--model" not in argv
+    assert "--effort" not in argv
+
+
+def test_the_instructions_replace_claude_codes_system_prompt(tmp_path: Path) -> None:
+    _, run = run_recorded(tmp_path, spec_of())
+    system = flag_value(run["argv"], "--system-prompt")
+    assert system == CONVERSATION_NOTE.format(name="skeptic") + "\n\nDoubt everything."
+    assert "--append-system-prompt" not in run["argv"]
+
+
+def test_the_conversation_arrives_on_standard_input(tmp_path: Path) -> None:
+    _, run = run_recorded(tmp_path, spec_of())
+    assert run["prompt"] == prompt("skeptic", CONVERSATION)
+    assert "host: Begin.\npoet: Hello, moss.\nskeptic: Source?\npoet: The dew." in run["prompt"]
+    assert "as skeptic" in run["prompt"]
+
+
+def test_an_empty_conversation_asks_the_agent_to_open() -> None:
+    text = prompt("skeptic", [])
+    assert "hasn't started" in text
+    assert "as skeptic" in text
+
+
+def test_it_runs_in_an_empty_folder_of_its_own_by_default(tmp_path: Path) -> None:
+    _, run = run_recorded(tmp_path, spec_of())
+    folder = Path(run["cwd"])
+    assert folder != tmp_path
+    assert not folder.exists()  # removed after the turn
+
+
+def test_cwd_is_relative_to_the_spec(tmp_path: Path) -> None:
+    (tmp_path / "work").mkdir()
+    spec_file = tmp_path / "agent.yaml"
+    spec_file.write_text(
+        "name: s\nbackend: claude\ninstructions: x\noptions: {cwd: work, tools: [Read, Grep]}\n",
+        encoding="utf-8",
+    )
+    from agent_commons import read_spec
+
+    _, run = run_recorded(tmp_path, read_spec(spec_file))
+    assert Path(run["cwd"]) == (tmp_path / "work").resolve()
+    assert flag_value(run["argv"], "--tools") == "Read,Grep"
+    disallowed = run["argv"][run["argv"].index("--disallowedTools") + 1 :]
+    assert "Glob" in disallowed
+    assert "Read" not in disallowed[: len(NEVER) + 2]
+    allowed = run["argv"][run["argv"].index("--allowedTools") + 1 :]
+    assert allowed[:2] == ["Read", "Grep"]
+
+
+def test_model_and_effort_pass_through(tmp_path: Path) -> None:
+    _, run = run_recorded(tmp_path, spec_of(model="haiku", options={"effort": "low"}))
+    assert flag_value(run["argv"], "--model") == "haiku"
+    assert flag_value(run["argv"], "--effort") == "low"
+
+
+def test_mcp_capabilities_become_claude_codes_servers(tmp_path: Path) -> None:
+    spec = spec_of(
+        capabilities=[
+            {"MCP": {"url": "https://mcp.example/mcp", "id": "wiki", "allowed_tools": ["ask"]}},
+            {"MCP": {"command": "pod-server", "args": ["pods/shop"], "id": "shop"}},
+        ]
+    )
+    record = tmp_path / "run.json"
+    binary = fake_claude(tmp_path, result=result_event(), record=record)
+    granted = [
+        parse_spec(
+            {
+                "name": "p",
+                "instructions": "p",
+                "capabilities": [
+                    {"MCP": {"url": "https://x/mcp", "id": "extra", "headers": {"X-Key": "v"}}}
+                ],
+            }
+        ).capabilities[0]
+    ]
+    ClaudeCodeBackend(binary=binary).run(spec, CONVERSATION, granted)
+    argv = json.loads(record.read_text(encoding="utf-8"))["argv"]
+    assert json.loads(flag_value(argv, "--mcp-config")) == {
+        "mcpServers": {
+            "wiki": {"type": "http", "url": "https://mcp.example/mcp"},
+            "shop": {"type": "stdio", "command": "pod-server", "args": ["pods/shop"]},
+            "extra": {"type": "http", "url": "https://x/mcp", "headers": {"X-Key": "v"}},
+        }
+    }
+    allowed = argv[argv.index("--allowedTools") + 1 :]
+    assert allowed == ["mcp__wiki__ask", "mcp__shop", "mcp__extra"]
+
+
+def test_tool_calls_become_actions(tmp_path: Path) -> None:
+    events = [
+        {
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "text", "text": "Let me look."},
+                    {
+                        "type": "tool_use",
+                        "id": "t1",
+                        "name": "mcp__wiki__ask",
+                        "input": {"q": "dew"},
+                    },
+                    {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "/x"}},
+                ]
+            },
+        },
+        {
+            "type": "user",
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "t1",
+                        "content": [{"type": "text", "text": "Dew forms at night."}],
+                    },
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "t2",
+                        "is_error": True,
+                        "content": "No such file",
+                    },
+                    {"type": "tool_result", "tool_use_id": "stray", "content": "ignored"},
+                ]
+            },
+        },
+        "not json at all",
+    ]
+    turn, _ = run_recorded(tmp_path, spec_of(), events=events)
+    assert turn.actions == (
+        Action("mcp__wiki__ask", {"q": "dew"}, "Dew forms at night.", True),
+        Action("Read", {"file_path": "/x"}, "No such file", False),
+    )
+
+
+def test_an_error_result_fails_the_turn(tmp_path: Path) -> None:
+    binary = fake_claude(tmp_path, result=result_event("Credit balance is too low", is_error=True))
+    with pytest.raises(TurnFailed, match=r"^skeptic: Credit balance is too low"):
+        ClaudeCodeBackend(binary=binary).run(spec_of(), CONVERSATION, ())
+
+
+def test_no_result_fails_the_turn_with_what_claude_said(tmp_path: Path) -> None:
+    binary = fake_claude(tmp_path, result=None, stderr="Invalid API key", exit_code=1)
+    with pytest.raises(TurnFailed, match=r"^skeptic: claude exited with 1: Invalid API key"):
+        ClaudeCodeBackend(binary=binary).run(spec_of(), CONVERSATION, ())
+
+
+def test_a_turn_past_its_timeout_fails(tmp_path: Path) -> None:
+    binary = fake_claude(tmp_path, delay=5)
+    spec = spec_of(options={"timeout": 0.5})
+    with pytest.raises(TurnFailed, match=r"^skeptic: no reply within 0\.5 seconds"):
+        ClaudeCodeBackend(binary=binary).run(spec, CONVERSATION, ())
+
+
+def test_an_older_binary_gets_the_flags_it_has(tmp_path: Path) -> None:
+    old = (
+        "--no-session-persistence --strict-mcp-config --mcp-config --setting-sources --model "
+        "--append-system-prompt --allowedTools --disallowedTools"
+    )
+    _, run = run_recorded(tmp_path, spec_of(options={"effort": "low"}), flags=old)
+    argv = run["argv"]
+    assert "--restricted" not in argv
+    assert flag_value(argv, "--setting-sources") == "project"
+    assert "--tools" not in argv
+    assert "--effort" not in argv
+    assert "--system-prompt" not in argv
+    assert flag_value(argv, "--append-system-prompt").startswith("You are skeptic")
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"options": {"tools": ["Bash"]}}, r"options\.tools.*Bash"),
+        ({"options": {"tools": "Read"}}, r"options\.tools must be a list"),
+        ({"options": {"timeout": 0}}, r"options\.timeout must be a number of seconds"),
+        ({"options": {"effort": 3}}, r"options\.effort must be a string"),
+        ({"options": {"cwd": 3}}, r"options\.cwd must be a string"),
+        ({"capabilities": ["Skills"]}, r"takes MCP capabilities only.*Skills"),
+        ({"capabilities": [{"MCP": {"url": "https://x"}}]}, r"MCP capability needs 'id'"),
+        ({"capabilities": [{"MCP": {"id": "x"}}]}, r"needs 'url' or 'command'"),
+        (
+            {"capabilities": [{"MCP": {"id": "x", "command": "c", "args": "a"}}]},
+            r"'args' must be a list",
+        ),
+    ],
+)
+def test_specs_it_cannot_run_are_refused_before_running(
+    tmp_path: Path, fields: dict[str, Any], message: str
+) -> None:
+    binary = fake_claude(tmp_path, record=tmp_path / "run.json")
+    backend_ = ClaudeCodeBackend(binary=binary)
+    with pytest.raises(SpecError, match=message):
+        backend_.check(spec_of(**fields))
+    with pytest.raises(SpecError, match=message):
+        backend_.run(spec_of(**fields), CONVERSATION, ())
+    assert not (tmp_path / "run.json").exists()
+
+
+def test_check_needs_the_binary(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_code, "find_binary", _missing)
+    with pytest.raises(BackendUnavailable, match="needs Claude Code"):
+        check_spec(spec_of())
+
+
+def _missing() -> str:
+    raise BackendUnavailable("the claude backend needs Claude Code")
+
+
+def test_find_binary_prefers_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = fake_claude(tmp_path)
+    monkeypatch.setenv(BINARY_ENV, binary)
+    assert find_binary() == binary
+
+
+def test_find_binary_takes_the_newest_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(BINARY_ENV, raising=False)
+    old = fake_claude(tmp_path, name="old", version="2.1.300 (Claude Code)")
+    new = fake_claude(tmp_path, name="new", version="2.1.346 (Claude Code)")
+    monkeypatch.setattr(claude_code, "candidates", lambda: [old, new])
+    claude_code.cli_version.cache_clear()
+    assert find_binary() == new
+
+
+def test_find_binary_says_what_to_do_when_there_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(BINARY_ENV, raising=False)
+    monkeypatch.setattr(claude_code, "candidates", list)
+    with pytest.raises(BackendUnavailable, match=rf"needs Claude Code.*{BINARY_ENV}"):
+        find_binary()
+
+
+def test_a_binary_that_wont_answer_has_no_flags(tmp_path: Path) -> None:
+    claude_code.cli_flags.cache_clear()
+    claude_code.cli_version.cache_clear()
+    assert claude_code.cli_flags(str(tmp_path / "nothing-here")) == frozenset()
+    assert claude_code.cli_version(str(tmp_path / "nothing-here")) == ()
+
+
+def test_the_spec_loads_on_the_claude_backend_by_name(tmp_path: Path) -> None:
+    binary = fake_claude(tmp_path, result=result_event())
+    agent = agent_from(spec_of(), using=ClaudeCodeBackend(binary=binary))
+    assert agent.run([Message("host", "hi")]).text == "A canned reply."
+
+
+def test_the_default_backend_finds_its_binary_when_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(BINARY_ENV, fake_claude(tmp_path, result=result_event()))
+    assert ClaudeCodeBackend().run(spec_of(), [], ()).text == "A canned reply."
+
+
+def test_command_is_the_same_whoever_builds_it(tmp_path: Path) -> None:
+    binary = fake_claude(tmp_path, flags=FLAGS)
+    built = command(binary, spec_of(model="haiku"), ())
+    assert built[0] == binary
+    assert built[built.index("--model") + 1] == "haiku"
+
+
+def test_candidates_look_on_the_path_and_in_the_extension(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extension = tmp_path / claude_code.EXTENSION_BINARIES.replace("*", "2.1.346")
+    extension.parent.mkdir(parents=True)
+    extension.write_text("", encoding="utf-8")
+    monkeypatch.setattr(claude_code, "home", lambda: tmp_path)
+    monkeypatch.setattr("agent_commons.backends.claude_code.shutil.which", lambda _: "/bin/claude")
+    assert claude_code.candidates() == ["/bin/claude", str(extension)]
+    monkeypatch.setattr("agent_commons.backends.claude_code.shutil.which", lambda _: None)
+    assert claude_code.candidates() == [str(extension)]
+
+
+def test_a_stdio_server_keeps_its_environment(tmp_path: Path) -> None:
+    server = {"command": "pod-server", "id": "shop", "env": {"POD_MODEL": "haiku"}}
+    argv = command(fake_claude(tmp_path), spec_of(capabilities=[{"MCP": server}]), ())
+    servers = json.loads(argv[argv.index("--mcp-config") + 1])["mcpServers"]
+    assert servers["shop"] == {
+        "type": "stdio",
+        "command": "pod-server",
+        "args": [],
+        "env": {"POD_MODEL": "haiku"},
+    }
+
+
+def test_an_error_result_without_text_names_its_kind(tmp_path: Path) -> None:
+    event = result_event("", is_error=True)
+    binary = fake_claude(tmp_path, result=event)
+    with pytest.raises(TurnFailed, match=r"^skeptic: error_during_execution$"):
+        ClaudeCodeBackend(binary=binary).run(spec_of(), CONVERSATION, ())
+
+
+def test_no_output_at_all_says_so(tmp_path: Path) -> None:
+    binary = fake_claude(tmp_path, result=None)
+    with pytest.raises(TurnFailed, match=r"^skeptic: claude exited with 0: no output$"):
+        ClaudeCodeBackend(binary=binary).run(spec_of(), CONVERSATION, ())
+
+
+def test_check_with_a_binary_given_does_not_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(claude_code, "find_binary", _missing)
+    ClaudeCodeBackend(binary="/given/claude").check(spec_of())
+
+
+def test_a_binary_with_no_confinement_flags_still_gets_the_rest(tmp_path: Path) -> None:
+    bare = "--strict-mcp-config --mcp-config --allowedTools --disallowedTools"
+    argv = command(fake_claude(tmp_path, flags=bare), spec_of(), ())
+    assert "--restricted" not in argv
+    assert "--setting-sources" not in argv
+    assert "--no-session-persistence" not in argv
+    assert "--strict-mcp-config" in argv
+    assert "--append-system-prompt" in argv
+
+
+def test_the_stream_reader_skips_what_it_does_not_know() -> None:
+    lines = [
+        "not json at all",
+        json.dumps({"type": "system", "subtype": "init"}),
+        json.dumps(
+            {
+                "type": "assistant",
+                "message": {
+                    "content": [
+                        {"type": "tool_use", "id": "t1", "name": "Read", "input": {}},
+                    ]
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "type": "user",
+                "message": {
+                    "content": [
+                        {"type": "text", "text": "not a result"},
+                        {"type": "tool_result", "tool_use_id": "t1", "content": {"odd": "shape"}},
+                    ]
+                },
+            }
+        ),
+        json.dumps(result_event("Done.")),
+    ]
+    final, actions = claude_code.read_stream("\n".join(lines))
+    assert final is not None
+    assert final["result"] == "Done."
+    assert actions == (Action("Read", {}, '{"odd": "shape"}', True),)
+
+
+def test_home_is_the_users() -> None:
+    assert claude_code.home() == Path.home()

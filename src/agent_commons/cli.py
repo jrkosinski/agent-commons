@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 
 from .agent import agent_from
-from .registry import BackendUnavailable, UnknownBackend, backends, check_spec
+from .registry import BackendUnavailable, TurnFailed, UnknownBackend, backends, check_spec
 from .spec import SpecError, read_spec
 from .turn import Message
 
@@ -18,7 +18,7 @@ def _check(paths: Sequence[str]) -> int:
         try:
             spec = read_spec(path)
             check_spec(spec)
-        except (SpecError, UnknownBackend) as error:
+        except (SpecError, UnknownBackend, BackendUnavailable) as error:
             print(f"{path}: {error}", file=sys.stderr)
             failed += 1
             continue
@@ -41,7 +41,7 @@ def _run(path: str, prompt: str, speaker: str) -> int:
         return 1
     try:
         turn = agent.run([Message(speaker, prompt)])
-    except (SpecError, BackendUnavailable) as error:
+    except (SpecError, BackendUnavailable, TurnFailed) as error:
         print(f"{path}: {error}", file=sys.stderr)
         return 1
     print(turn.text)

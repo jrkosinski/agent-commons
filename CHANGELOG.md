@@ -9,6 +9,10 @@ its GitHub release notes.
 
 ### Added
 
+- The `claude` backend: headless Claude Code on the machine's login, the spec's instructions in
+  place of Claude Code's system prompt, the conversation on standard input, and the turn confined
+  to the built-in read tools and MCP servers the spec grants
+- `TurnFailed`, for a backend whose run failed: an error result, a crash, a timeout
 - The `pydantic-ai` backend, behind the `pydantic-ai` extra: `Agent.from_spec` on any model
   pydantic-ai knows, the conversation as the model's own history, tool calls as actions, and
   `options.instrument` for pydantic-ai's OpenTelemetry spans
