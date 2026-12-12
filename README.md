@@ -15,9 +15,9 @@ print(turn.text, turn.actions, turn.usage)
 The spec is [pydantic-ai's `AgentSpec`](https://pydantic.dev/docs/ai/core-concepts/agent-spec/)
 shape with one field added, `backend`, which names what runs the agent. A backend is a plugin: a
 desire-paths context pod, headless Claude Code, pydantic-ai itself, a remote agent over A2A. This
-package ships two: `scripted`, which replays lines from the spec and calls no model, and
-`pydantic-ai`, pydantic-ai's own `Agent.from_spec` on any model it knows. The others come in pull
-requests from here.
+package ships three: `scripted`, which replays lines from the spec and calls no model;
+`pydantic-ai`, pydantic-ai's own `Agent.from_spec` on any model it knows; and `claude`, headless
+Claude Code on whatever login the machine has. The others come in pull requests from here.
 
 The package does one thing. It doesn't serve an agent over MCP or A2A, schedule anything, forward
 tokens or fetch specs from a repository; whoever needs those builds them on top. `docs/decisions/0001`
@@ -25,9 +25,9 @@ says why.
 
 ## Status
 
-The spec, the interface, the registry, the command line, and two backends: `scripted` and
-`pydantic-ai`. The pydantic-ai backend has run on pydantic-ai's offline models only so far; the
-first call to a real model is still to be made.
+The spec, the interface, the registry, the command line, and three backends: `scripted`,
+`pydantic-ai` and `claude`. The claude backend has made a real call; the pydantic-ai backend has
+run on pydantic-ai's offline models only so far.
 
 Install with `pip install agentcommons` once it's on PyPI, or `agentcommons[pydantic-ai]` for the
 pydantic-ai backend; the repo is `agent-commons`, and PyPI had that name already
@@ -92,7 +92,7 @@ plugin that fails to import is skipped, and the rest still load.
 | Backend | Runs the agent as | Status |
 |---|---|---|
 | `scripted` | Replays `options.lines`, one per turn; no model | Shipped |
-| `claude` | Headless Claude Code, confined to the spec's tools | Planned |
+| `claude` | Headless Claude Code (`claude -p`), confined to what the spec grants | Shipped |
 | `pydantic-ai` | `Agent.from_spec`, the model through any provider pydantic-ai knows; the `pydantic-ai` extra | Shipped |
 | `pod` | A desire-paths context pod: the messages become an `ask` | Planned |
 | `a2a` | A remote agent through its agent card | Planned |
@@ -117,6 +117,32 @@ itself.
 
 `PydanticAIBackend(model=..., tools=...)` takes a model and Python tools for every agent it builds,
 which a spec file can't express; tests use it with pydantic-ai's `FunctionModel`.
+
+### The claude Backend
+
+Runs `claude -p` on whatever Claude Code is logged in to. `model` is in Claude Code's terms
+(`haiku`, `sonnet`, `opus`, or a model id). The spec's instructions replace Claude Code's own system
+prompt, which is about writing software, with a line added that says who the agent is in the
+conversation; the conversation goes in on standard input as a transcript, each message in a
+`<message from="speaker">` tag, so a message over several lines stays one message.
+
+What a turn can reach is set on the command line: `--restricted` (or project settings only, on an
+older binary; one with neither is refused) leaves the user's settings files and the tools that run
+code out, `options.tools` lists the only built-in tools (`Read`, `Grep`, `Glob`, `WebFetch`; none by
+default), the rest are denied by name too, and the permission mode approves nothing that isn't
+listed. The read tools work inside the folder the agent runs in and nowhere else. Without
+`options.cwd` that folder is an empty one made for the turn.
+
+The only MCP servers are the spec's and the turn's, over HTTP (`url`, `headers`,
+`authorization_token`) or stdio (`command`, `args`, `env`), written to a file only the user can
+read. A stdio server's `command` or argument beginning `./` or `../` is relative to the spec. A
+server's tools are allowed by name with `allowed_tools`, or all of them when it's left out. A
+capability granted for a turn that isn't an MCP server is ignored. `options.effort` and
+`options.timeout` pass through.
+
+A run that ends in an error result, crashes or passes its timeout raises `TurnFailed`. The binary
+is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or in the VS Code
+extension; one that isn't there raises `BackendUnavailable`.
 
 ## Command Line
 

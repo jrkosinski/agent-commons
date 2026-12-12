@@ -7,7 +7,7 @@ from importlib.metadata import EntryPoint
 import pytest
 
 from agent_commons import Message, SpecError, UnknownBackend, backend, backends, parse_spec
-from agent_commons.backends.scripted import ScriptedBackend
+from agent_commons.plugins.scripted import ScriptedBackend
 from agent_commons.registry import ENTRY_POINT_GROUP
 
 
@@ -32,7 +32,7 @@ def test_a_broken_plugin_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
         return [
             EntryPoint("broken", "agent_commons.no_such_module:Thing", group),
             EntryPoint("not_a_backend", "builtins:object", group),
-            EntryPoint("scripted", "agent_commons.backends.scripted:ScriptedBackend", group),
+            EntryPoint("scripted", "agent_commons.plugins.scripted:ScriptedBackend", group),
         ]
 
     monkeypatch.setattr(module, "entry_points", fake_entry_points)

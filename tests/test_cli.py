@@ -52,7 +52,7 @@ def test_check_passes_when_every_spec_can_run(capsys: pytest.CaptureFixture[str]
 
 def test_backends_lists_what_is_installed(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["backends"]) == 0
-    assert "scripted\tagent_commons.backends.scripted.ScriptedBackend" in capsys.readouterr().out
+    assert "scripted\tagent_commons.plugins.scripted.ScriptedBackend" in capsys.readouterr().out
 
 
 def test_run_prints_the_reply(capsys: pytest.CaptureFixture[str]) -> None:

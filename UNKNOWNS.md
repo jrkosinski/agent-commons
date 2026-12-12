@@ -3,8 +3,19 @@
 What building this uncovered and didn't settle, by date. An entry leaves once a decision record or
 a change answers it.
 
-## 2026-12-13
+## 2026-12-12
 
+- **Reads outside the folder on a binary without `--restricted`.** On Claude Code 2.1.346,
+  `--restricted` confines the read tools to the folder, and the live check confirmed it. On an older
+  binary, with project settings only, the refusal rests on the permission mode approving nothing
+  unlisted; that hasn't been run
+- **The claude backend's dependency, settled.** The command builder is adapted from context-pods'
+  `claude.py` into the backend. context-pods isn't on PyPI, and a git dependency would keep
+  agentcommons off it. The two copies can drift; when context-pods is published, the backend could
+  depend on it instead
+- **A long conversation through the claude backend.** The whole transcript goes in on every turn,
+  as text, with no caching across turns. Fine for short moots; a long one will want a window or
+  Claude Code's session resume
 - **The first real model call hasn't happened.** The pydantic-ai backend is tested on pydantic-ai's
   `TestModel` and `FunctionModel`; a call to Anthropic needs `ANTHROPIC_API_KEY` in the environment
   and `agent-commons run examples/skeptic/agent.yaml "Is the earth round?" --as host`
@@ -15,15 +26,9 @@ a change answers it.
 - **Message roles, settled for now.** The speaker on a `Message` was enough: the pydantic-ai backend
   tells the conversation from the agent's side (its turns as responses, the rest as named user
   messages) and says so in the instructions. A backend that needs a role hint hasn't appeared
-
-## 2026-12-12
-
 - **Main isn't protected.** The rules in `CONTRIBUTING.md` are held by review until branch
   protection is switched on, which needs the first CI run so the check names exist
 - **PyPI's trusted publisher isn't set up.** The release workflow is ready; PyPI has to be told
   the project (`agentcommons`), the repo, the workflow and the environment before the first tag
-- **The `claude` backend's dependency.** The headless Claude Code command builder it wants exists
-  in context-pods (`context_pods.claude`), which brings Postgres and SQL dependencies with it. Copy
-  the small module, or make context-pods an optional extra
 - **Trace ids.** `Turn` reports no trace. The conversation platform assigns spans itself; a
   backend that produces its own trace (a pod's `ask` does) has nowhere to put it yet

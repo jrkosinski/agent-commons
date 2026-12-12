@@ -1,6 +1,6 @@
 # 0005: pydantic-ai First, and the Conversation as the Model's Own History
 
-Decided 2026-12-13.
+Decided 2026-12-12.
 
 ## Decision
 

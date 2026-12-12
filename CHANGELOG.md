@@ -9,6 +9,10 @@ its GitHub release notes.
 
 ### Added
 
+- The `claude` backend: headless Claude Code on the machine's login, the spec's instructions in
+  place of Claude Code's system prompt, the conversation on standard input, and the turn confined
+  to the built-in read tools and MCP servers the spec grants
+- `TurnFailed`, for a backend whose run failed: an error result, a crash, a timeout
 - The `pydantic-ai` backend, behind the `pydantic-ai` extra: `Agent.from_spec` on any model
   pydantic-ai knows, the conversation as the model's own history, tool calls as actions, and
   `options.instrument` for pydantic-ai's OpenTelemetry spans
@@ -17,6 +21,12 @@ its GitHub release notes.
 - `check_spec`, and an optional `check(spec)` on a backend, so `agent-commons check` refuses what
   `run` would
 - `$schema`, the key pydantic-ai documents at the top of a spec file, is accepted
+
+### Changed
+
+- The backends this package ships moved from `agent_commons.backends` to `agent_commons.plugins`,
+  so the registry's `backends()` keeps its name once one of them is imported. The entry point group
+  is still `agent_commons.backends`
 
 ## [0.0.1] - 2026-12-12
 

@@ -43,6 +43,10 @@ class BackendUnavailable(RuntimeError):
     """A backend is installed but can't run: a dependency it needs is missing, say."""
 
 
+class TurnFailed(RuntimeError):
+    """A backend ran the agent, and the run failed: an error result, a timeout, a crash."""
+
+
 class UnknownBackend(LookupError):
     """A spec names a backend no installed package provides."""
 
