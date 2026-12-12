@@ -48,6 +48,14 @@ def test_full_spec_is_read() -> None:
     assert spec.options["lines"] == ["one"]
 
 
+def test_pydantic_ai_fields_pass_through_in_extra() -> None:
+    spec = parse_spec({**MINIMAL, "model_settings": {"max_tokens": 1}, "retries": 2})
+    assert dict(spec.extra) == {"model_settings": {"max_tokens": 1}, "retries": 2}
+    assert dict(parse_spec(MINIMAL).extra) == {}
+    with pytest.raises(TypeError):
+        spec.extra["retries"] = 3  # type: ignore[index]
+
+
 def test_options_and_settings_are_read_only() -> None:
     spec = parse_spec({**MINIMAL, "options": {"k": 1}, "capabilities": [{"MCP": {"id": "x"}}]})
     with pytest.raises(TypeError):

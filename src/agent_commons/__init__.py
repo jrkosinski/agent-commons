@@ -5,7 +5,8 @@
 
 The spec is pydantic-ai's `AgentSpec` shape with one field added, `backend`, naming what runs the
 agent. Backends are plugins found by entry point; this package ships `scripted`, which replays lines
-from the spec and calls no model.
+from the spec and calls no model, and `pydantic-ai`, pydantic-ai's own `Agent.from_spec` on any
+model it knows (the `pydantic-ai` extra).
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from __future__ import annotations
 from importlib.metadata import version
 
 from .agent import Agent, agent_from, load
-from .registry import Backend, UnknownBackend, backend, backends
+from .registry import Backend, BackendUnavailable, UnknownBackend, backend, backends
 from .spec import AgentSpec, Capability, SpecError, parse_spec, read_spec
 from .turn import Action, Message, Turn, Usage
 
@@ -24,6 +25,7 @@ __all__ = [
     "Agent",
     "AgentSpec",
     "Backend",
+    "BackendUnavailable",
     "Capability",
     "Message",
     "SpecError",

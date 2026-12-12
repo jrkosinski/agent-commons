@@ -38,6 +38,10 @@ class Backend(Protocol):
         ...
 
 
+class BackendUnavailable(RuntimeError):
+    """A backend is installed but can't run: a dependency it needs is missing, say."""
+
+
 class UnknownBackend(LookupError):
     """A spec names a backend no installed package provides."""
 

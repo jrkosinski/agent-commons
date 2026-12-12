@@ -15,8 +15,9 @@ print(turn.text, turn.actions, turn.usage)
 The spec is [pydantic-ai's `AgentSpec`](https://pydantic.dev/docs/ai/core-concepts/agent-spec/)
 shape with one field added, `backend`, which names what runs the agent. A backend is a plugin: a
 desire-paths context pod, headless Claude Code, pydantic-ai itself, a remote agent over A2A. This
-package ships one, `scripted`, which replays lines from the spec and calls no model. The others
-come in pull requests from here.
+package ships two: `scripted`, which replays lines from the spec and calls no model, and
+`pydantic-ai`, pydantic-ai's own `Agent.from_spec` on any model it knows. The others come in pull
+requests from here.
 
 The package does one thing. It doesn't serve an agent over MCP or A2A, schedule anything, forward
 tokens or fetch specs from a repository; whoever needs those builds them on top. `docs/decisions/0001`
@@ -24,11 +25,13 @@ says why.
 
 ## Status
 
-The spec, the interface, the registry and the `scripted` backend work, with a command line. No
-backend that calls a model is shipped yet.
+The spec, the interface, the registry, the command line, and two backends: `scripted` and
+`pydantic-ai`. The pydantic-ai backend has run on pydantic-ai's offline models only so far; the
+first call to a real model is still to be made.
 
-Install with `pip install agentcommons` once it's on PyPI; the repo is `agent-commons`, and PyPI
-had that name already (`docs/decisions/0004`).
+Install with `pip install agentcommons` once it's on PyPI, or `agentcommons[pydantic-ai]` for the
+pydantic-ai backend; the repo is `agent-commons`, and PyPI had that name already
+(`docs/decisions/0004`).
 
 ## The Spec
 
@@ -50,9 +53,10 @@ options:                        # the backend's own settings; the spec doesn't l
   effort: low
 ```
 
-A spec without `backend` is a plain pydantic-ai spec and means the `pydantic-ai` backend. An
-unknown top-level key is refused. JSON parses too. `examples/` has a scripted agent and a pydantic-ai
-one.
+A spec without `backend` is a plain pydantic-ai spec and means the `pydantic-ai` backend.
+pydantic-ai's other fields (`model_settings`, `retries`, `end_strategy`, `tool_timeout`, `metadata`,
+the schemas) are kept in the spec's `extra` and reach that backend unchanged. An unknown top-level
+key is refused. JSON parses too. `examples/` has a scripted agent and a pydantic-ai one.
 
 ## The Interface
 
@@ -87,9 +91,22 @@ plugin that fails to import is skipped, and the rest still load.
 |---|---|---|
 | `scripted` | Replays `options.lines`, one per turn; no model | Shipped |
 | `claude` | Headless Claude Code, confined to the spec's tools | Planned |
-| `pydantic-ai` | `Agent.from_file`, the model through any provider pydantic-ai knows | Planned |
+| `pydantic-ai` | `Agent.from_spec`, the model through any provider pydantic-ai knows; the `pydantic-ai` extra | Shipped |
 | `pod` | A desire-paths context pod: the messages become an `ask` | Planned |
 | `a2a` | A remote agent through its agent card | Planned |
+
+### The pydantic-ai Backend
+
+`model` is in pydantic-ai's terms: `anthropic:claude-opus-5-5`, or `test` for its offline model.
+The provider's key comes from its environment variable (`ANTHROPIC_API_KEY` for Anthropic), never
+from the spec. The conversation reaches the model as its own history: the agent's turns as the
+model's responses, every other speaker's as user messages that begin with the speaker's name, and a
+line added to the instructions saying so. Tool calls the run made come back as the turn's actions.
+`options.instrument: true` switches on pydantic-ai's OpenTelemetry spans, for every agent in the
+process. The backend turns off pydantic-ai's update check and banner before importing it.
+
+`PydanticAIBackend(model=..., tools=...)` takes a model and Python tools for every agent it builds,
+which a spec file can't express; tests use it with pydantic-ai's `FunctionModel`.
 
 ## Command Line
 

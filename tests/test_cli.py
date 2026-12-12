@@ -16,11 +16,13 @@ SKEPTIC = str(EXAMPLES / "skeptic" / "agent.yaml")
 def test_check_reports_each_spec(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     broken = tmp_path / "broken.yaml"
     broken.write_text("name: b\n", encoding="utf-8")
-    assert main(["check", GREETER, SKEPTIC, str(broken)]) == 1
+    nope = tmp_path / "nope.yaml"
+    nope.write_text("name: n\ninstructions: x\nbackend: nope\n", encoding="utf-8")
+    assert main(["check", GREETER, SKEPTIC, str(nope), str(broken)]) == 1
     out, err = capsys.readouterr()
     assert "greeter, backend scripted" in out
-    assert "skeptic" not in out
-    assert "no backend named 'pydantic-ai'" in err
+    assert "skeptic, backend pydantic-ai on anthropic:claude-opus-5-5" in out
+    assert "no backend named 'nope'" in err
     assert "broken.yaml" in err
     assert "no 'instructions'" in err
 
@@ -40,6 +42,19 @@ def test_run_prints_the_reply(capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out == "Hello, everyone.\n"
 
 
-def test_run_reports_a_spec_that_cannot_run(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["run", SKEPTIC, "hi"]) == 1
-    assert "pydantic-ai" in capsys.readouterr().err
+def test_run_reports_a_spec_that_cannot_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    nope = tmp_path / "nope.yaml"
+    nope.write_text("name: n\ninstructions: x\nbackend: nope\n", encoding="utf-8")
+    assert main(["run", str(nope), "hi"]) == 1
+    assert "no backend named 'nope'" in capsys.readouterr().err
+
+
+def test_run_reports_a_backend_that_cannot_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = tmp_path / "agent.yaml"
+    spec.write_text("name: a\ninstructions: x\n", encoding="utf-8")  # pydantic-ai, no model
+    assert main(["run", str(spec), "hi"]) == 1
+    assert "needs 'model'" in capsys.readouterr().err

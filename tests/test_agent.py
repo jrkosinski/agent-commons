@@ -19,9 +19,15 @@ def test_load_builds_the_agent_on_the_spec_backend() -> None:
     assert agent.run([Message("host", "welcome")]).text == "Hello, everyone."
 
 
-def test_load_refuses_a_backend_that_isnt_installed() -> None:
-    with pytest.raises(UnknownBackend, match="pydantic-ai"):
-        load(EXAMPLES / "skeptic" / "agent.yaml")
+def test_load_refuses_a_backend_that_isnt_installed(tmp_path: Path) -> None:
+    spec = tmp_path / "agent.yaml"
+    spec.write_text("name: a\ninstructions: x\nbackend: nope\n", encoding="utf-8")
+    with pytest.raises(UnknownBackend, match="'nope'"):
+        load(spec)
+
+
+def test_the_skeptic_example_loads_on_pydantic_ai() -> None:
+    assert load(EXAMPLES / "skeptic" / "agent.yaml").backend.name == "pydantic-ai"
 
 
 def test_using_overrides_the_spec_backend(recording: RecordingBackend) -> None:
