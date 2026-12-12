@@ -418,9 +418,9 @@ class ClaudeCodeBackend:
     def __init__(self, binary: str | None = None) -> None:
         self.binary = binary
 
-    def check(self, spec: AgentSpec) -> None:
-        """Refuse a spec this backend can't run, and say when Claude Code can't be found."""
-        settings_for(spec, ())
+    def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
+        """Refuse a spec it can't run with the turn's tools; say when Claude Code can't be found."""
+        settings_for(spec, tools)
         _runnable(self.binary or find_binary(), spec.name)
 
     def run(

@@ -296,6 +296,16 @@ def test_a_pod_brings_its_own_tools(tmp_path: Path) -> None:
 def test_check_passes_a_pod_it_can_start(tmp_path: Path) -> None:
     fake_pod(tmp_path)
     PodBackend().check(spec_in(tmp_path))
+    granted = parse_spec(
+        {
+            "name": "t",
+            "instructions": "x",
+            "capabilities": [{"MCP": {"id": "w", "url": "https://w"}}],
+        }
+    ).capabilities
+    PodBackend().check(
+        spec_in(tmp_path), granted
+    )  # left out, as run leaves them: a pod has its own
 
 
 @pytest.mark.enable_socket

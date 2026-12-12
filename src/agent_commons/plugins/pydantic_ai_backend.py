@@ -140,9 +140,9 @@ class PydanticAIBackend:
         self.model = model
         self.tools = tuple(tools)
 
-    def check(self, spec: AgentSpec) -> None:
-        """Refuse a spec `run` would refuse before it reached pydantic-ai."""
-        spec_dict(spec, ())
+    def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
+        """Refuse a spec, with the turn's tools, that `run` would refuse before pydantic-ai."""
+        spec_dict(spec, tools)
 
     def run(
         self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]

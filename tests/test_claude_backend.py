@@ -610,6 +610,22 @@ def test_a_granted_server_may_not_replace_the_specs(tmp_path: Path) -> None:
         )
 
 
+def test_check_refuses_a_granted_server_as_run_would(tmp_path: Path) -> None:
+    spec = spec_of(capabilities=[{"MCP": {"id": "w", "url": "https://x", "allowed_tools": ["a"]}}])
+    granted = parse_spec(
+        {
+            "name": "p",
+            "instructions": "p",
+            "capabilities": [{"MCP": {"id": "w", "url": "https://y"}}, "Skills"],
+        }
+    ).capabilities
+    backend_ = ClaudeCodeBackend(binary=fake_claude(tmp_path))
+    backend_.check(spec)
+    backend_.check(spec, granted[1:])  # one it can't offer is left out, as run leaves it
+    with pytest.raises(SpecError, match=r"two MCP servers named 'w'"):
+        backend_.check(spec, granted)
+
+
 def test_an_error_kind_fails_the_turn_without_is_error(tmp_path: Path) -> None:
     event = result_event("")
     event["subtype"] = "error_max_turns"

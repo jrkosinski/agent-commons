@@ -300,8 +300,12 @@ class PodBackend:
 
     name = NAME
 
-    def check(self, spec: AgentSpec) -> None:
-        """Refuse a spec this backend can't run, and say when the pod's server can't be started."""
+    def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
+        """Refuse a spec this backend can't run, and say when the pod's server can't be started.
+
+        `tools` are left out, as `run` leaves them: a pod brings its own.
+        """
+        del tools
         settings = settings_for(spec)
         if importlib.util.find_spec("mcp") is None:
             raise BackendUnavailable(NEEDS_EXTRA)

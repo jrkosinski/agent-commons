@@ -328,6 +328,7 @@ def test_run_works_inside_a_running_event_loop() -> None:
 def test_check_refuses_what_run_would() -> None:
     backend_ = PydanticAIBackend()
     backend_.check(SKEPTIC)  # a model, nothing to say
+    backend_.check(SKEPTIC, SKEPTIC.capabilities)  # the turn's tools, as run takes them
     with pytest.raises(SpecError, match="needs 'model'"):
         backend_.check(parse_spec({"name": "a", "instructions": "x"}))
 

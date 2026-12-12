@@ -31,6 +31,8 @@ its GitHub release notes.
 
 ### Changed
 
+- A backend's `check` takes the tools granted for the turn, as `run` does, so a spec that passes
+  its check with them won't be refused for them at its turn; `check_spec` passes them on
 - A backend's work run on a worker thread, inside a caller's running event loop, takes the
   caller's trace with it, and no other context
 - The backends this package ships moved from `agent_commons.backends` to `agent_commons.plugins`,

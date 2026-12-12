@@ -86,9 +86,9 @@ claude = "my_package.claude:ClaudeBackend"
 
 `agent-commons backends` lists what's installed, `backends()` returns them by name, and a spec
 naming one that isn't installed is refused with `UnknownBackend`, which names the ones that are. A
-backend may also have `check(spec)`, which refuses a spec it would refuse at `run` without running
-anything; `check_spec(spec)` asks it. A
-plugin that fails to import is skipped, and the rest still load.
+backend may also have `check(spec, tools)`, which refuses a spec it would refuse at `run` with the
+same tools granted, without running anything; `check_spec(spec, tools)` asks it. A plugin that fails
+to import is skipped, and the rest still load.
 
 | Backend | Runs the agent as | Status |
 |---|---|---|
