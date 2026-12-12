@@ -332,6 +332,27 @@ def test_check_refuses_what_run_would() -> None:
         backend_.check(parse_spec({"name": "a", "instructions": "x"}))
 
 
+def _granted(*capabilities: object) -> Any:
+    return parse_spec(
+        {"name": "t", "instructions": "x", "capabilities": list(capabilities)}
+    ).capabilities
+
+
+def test_check_builds_the_agent_with_the_turns_tools() -> None:
+    backend_ = PydanticAIBackend()
+    backend_.check(SKEPTIC, _granted({"MCP": {"url": "https://example.invalid/mcp", "id": "x"}}))
+    with pytest.raises(SpecError, match=r"skeptic: Capability 'Bogus' is not"):
+        backend_.check(SKEPTIC, _granted({"Bogus": {}}))
+    with pytest.raises(SpecError, match=r"skeptic: Capability id 'x' is used by multiple"):
+        backend_.check(WITH_MCP, _granted({"MCP": {"url": "https://other.invalid/mcp", "id": "x"}}))
+
+
+def test_check_needs_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pydantic_ai", None)
+    with pytest.raises(BackendUnavailable, match=r"pip install 'agentcommons\[pydantic-ai\]'"):
+        PydanticAIBackend().check(SKEPTIC)
+
+
 def test_the_quiet_defaults_are_set_when_the_backend_is_imported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

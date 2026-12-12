@@ -286,6 +286,17 @@ def settings_for(spec: AgentSpec, granted: Sequence[Capability]) -> Settings:
     return Settings(tuple(tools), servers, tuple(allowed), effort, float(timeout), folder)
 
 
+def confinement(binary: str, flags: frozenset[str], name: str) -> list[str]:
+    """The flags that leave the user's settings out, or BackendUnavailable when it has neither."""
+    if "--restricted" in flags:
+        return ["--restricted"]
+    if "--setting-sources" in flags:
+        return ["--setting-sources", "project"]
+    raise BackendUnavailable(
+        f"{name}: can't confine {binary}: its help shows neither --restricted nor --setting-sources"
+    )
+
+
 def command(binary: str, spec: AgentSpec, granted: Sequence[Capability], config: Path) -> list[str]:
     """The `claude -p` command for a turn, with only the flags this binary has.
 
@@ -296,15 +307,7 @@ def command(binary: str, spec: AgentSpec, granted: Sequence[Capability], config:
     help_text = cli_help(binary)
     flags = cli_flags(binary)
     argv = [binary, "-p", "--output-format", "stream-json", "--verbose"]
-    if "--restricted" in flags:
-        argv.append("--restricted")
-    elif "--setting-sources" in flags:
-        argv += ["--setting-sources", "project"]
-    else:
-        raise BackendUnavailable(
-            f"{spec.name}: can't confine {binary}: its help shows neither --restricted nor "
-            "--setting-sources"
-        )
+    argv += confinement(binary, flags, spec.name)
     if "--no-session-persistence" in flags:
         argv.append("--no-session-persistence")
     if "--permission-mode" in flags:
@@ -418,10 +421,14 @@ class ClaudeCodeBackend:
     def __init__(self, binary: str | None = None) -> None:
         self.binary = binary
 
-    def check(self, spec: AgentSpec) -> None:
-        """Refuse a spec this backend can't run, and say when Claude Code can't be found."""
-        settings_for(spec, ())
-        _runnable(self.binary or find_binary(), spec.name)
+    def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
+        """Refuse a spec it can't run with the turn's tools; say when Claude Code can't be found.
+
+        Claude Code is asked for its help, to see it can be confined; no model is called.
+        """
+        settings_for(spec, tools)
+        binary = _runnable(self.binary or find_binary(), spec.name)
+        confinement(binary, cli_flags(binary), spec.name)
 
     def run(
         self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]

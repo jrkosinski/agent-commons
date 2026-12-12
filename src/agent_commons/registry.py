@@ -1,9 +1,10 @@
 """The backend registry: what runs an agent, found by entry point.
 
-A backend is any object with a `name` and a `run`, and optionally a `check(spec)` that raises
-`SpecError` for a spec it would refuse, without running anything. Packages register one under the
-entry point group `agent_commons.backends`, the name as the key and a class or factory taking no
-arguments as the value. `backends()` reads the group once per process.
+A backend is any object with a `name` and a `run`, and optionally a `check(spec, tools)` that
+raises what `run` would for a spec with those tools granted, without running anything: `SpecError`
+for the spec, `BackendUnavailable` for what's missing here.
+Packages register one under the entry point group `agent_commons.backends`, the name as the key and
+a class or factory taking no arguments as the value. `backends()` reads the group once per process.
 """
 
 from __future__ import annotations
@@ -72,12 +73,15 @@ def backends() -> dict[str, Backend]:
     return found
 
 
-def check_spec(spec: AgentSpec) -> Backend:
-    """The backend a spec names, once it has said the spec can run. Raises what `run` would."""
+def check_spec(spec: AgentSpec, tools: Sequence[Capability] = ()) -> Backend:
+    """The backend a spec names, once it has said the spec can run with these tools granted.
+
+    Raises what `run` would before it ran anything. `tools` are the turn's, as `run` takes them.
+    """
     found = backend(spec.backend)
     check = getattr(found, "check", None)
     if callable(check):
-        check(spec)
+        check(spec, tools)
     return found
 
 

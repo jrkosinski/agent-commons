@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from importlib.metadata import EntryPoint
+from typing import Any
 
 import pytest
 
-from agent_commons import Message, SpecError, UnknownBackend, backend, backends, parse_spec
+from agent_commons import (
+    AgentSpec,
+    Capability,
+    Message,
+    SpecError,
+    Turn,
+    UnknownBackend,
+    backend,
+    backends,
+    parse_spec,
+)
 from agent_commons.plugins.scripted import ScriptedBackend
 from agent_commons.registry import ENTRY_POINT_GROUP
 
@@ -81,3 +93,57 @@ def test_scripted_needs_lines(options: dict[str, object]) -> None:
     spec = parse_spec({"name": "g", "backend": "scripted", "instructions": "x", "options": options})
     with pytest.raises(SpecError, match=r"needs 'options\.lines'"):
         ScriptedBackend().run(spec, [], ())
+    with pytest.raises(SpecError, match=r"needs 'options\.lines'"):
+        ScriptedBackend().check(spec)
+
+
+def test_scripted_check_passes_lines() -> None:
+    ScriptedBackend().check(scripted(["one"]))  # type: ignore[arg-type]
+
+
+class Checking:
+    """A backend that notes the tools each check was given."""
+
+    name = "checking"
+
+    def __init__(self) -> None:
+        self.checked: list[tuple[Capability, ...]] = []
+
+    def run(
+        self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]
+    ) -> Turn:
+        """Never asked to here."""
+        raise AssertionError((spec, messages, tools))
+
+    def check(self, spec: AgentSpec, tools: Sequence[Capability]) -> None:
+        """Note the tools."""
+        del spec
+        self.checked.append(tuple(tools))
+
+
+def test_check_spec_passes_a_backend_with_no_check(
+    monkeypatch: pytest.MonkeyPatch, recording: Any
+) -> None:
+    import agent_commons.registry as module
+
+    monkeypatch.setattr(module, "backend", {"recording": recording}.__getitem__)
+    spec = parse_spec({"name": "a", "backend": "recording", "instructions": "x"})
+    assert module.check_spec(spec) is recording
+
+
+def test_check_spec_gives_the_check_the_turns_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    import agent_commons.registry as module
+
+    found = Checking()
+    monkeypatch.setattr(module, "backend", {"checking": found}.__getitem__)
+    spec = parse_spec({"name": "a", "backend": "checking", "instructions": "x"})
+    granted = parse_spec(
+        {
+            "name": "t",
+            "instructions": "x",
+            "capabilities": [{"MCP": {"id": "w", "url": "https://w"}}],
+        }
+    ).capabilities
+    assert module.check_spec(spec, granted) is found
+    assert module.check_spec(spec) is found
+    assert found.checked == [tuple(granted), ()]
