@@ -20,7 +20,13 @@ context-pods reads now, so context-pods doesn't change.
 - John's call, 12 December: pods join through what they read today, not a W3C `traceparent` they'd
   have to learn first
 - A span is in a context variable, and a backend's work run on a worker thread would lose it, so
-  that work now takes the caller's context with it
+  that work now takes the caller's trace with it. Only the trace: another context variable can
+  hold something tied to the caller's loop
+- The trace is the span's alone. A spec can't set `POD_TRACE_ID` or `POD_PARENT_SPAN`, and a pod
+  started here doesn't inherit them from this process, where they could be left over from a pod
+  this program runs under or a shell that exported them
+- An unsampled span's ids go too. With no SDK installed every span is unsampled, and its ids are
+  still what ties the pod's telemetry to the caller's own record of the turn
 
 ## Consequences
 

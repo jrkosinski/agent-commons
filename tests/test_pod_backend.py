@@ -244,6 +244,16 @@ def test_it_runs_inside_a_running_loop(tmp_path: Path) -> None:
         ({"url": ""}, r"options\.url must be the pod server's URL"),
         ({"url": "http://x", "model": "haiku"}, r"keeps its own model"),
         (
+            {"pod": "shop", "env": {"POD_TRACE_ID": TRACE_ID}},
+            r"options\.env can't set POD_TRACE_ID or POD_PARENT_SPAN; a pod joins the trace",
+        ),
+        ({"url": "http://x", "headers": {"x-pod-call": "not json"}}, r"must be a JSON object"),
+        ({"url": "http://x", "headers": {"X-Pod-Call": '["a list"]'}}, r"must be a JSON object"),
+        (
+            {"url": "http://x", "headers": {"x-pod-call": json.dumps({"POD_PARENT_SPAN": "x"})}},
+            r"x-pod-call can't set POD_TRACE_ID or POD_PARENT_SPAN",
+        ),
+        (
             {"pod": "shop", "model": "haiku", "env": {"POD_MODEL": "opus"}},
             r"model and options\.env's POD_MODEL",
         ),
@@ -294,12 +304,10 @@ def test_a_pod_server_over_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     import mcp.client.streamable_http as http
 
     opened: list[dict[str, Any]] = []
-    sent: list[dict[str, str]] = []
     real = http.streamable_http_client
 
     def spy(url: str, **options: Any) -> Any:
         opened.append({k: v for k, v in options.items() if k != "http_client"})
-        sent.append(dict(options["http_client"].headers))
         return real(url, **options)
 
     monkeypatch.setattr(http, "streamable_http_client", spy)
@@ -329,13 +337,14 @@ def test_a_pod_server_over_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         with trace.use_span(NonRecordingSpan(TURN)):
             assert PodBackend().run(spec, CONVERSATION, ()).text == "A pod's answer."
         assert opened == [{}]  # the library's default: the session is closed after the turn
-        assert sent[0]["x-pod-token"] == "t"
-        assert json.loads(sent[0]["x-pod-call"]) == {
+        asked = json.loads(record.read_text(encoding="utf-8"))
+        assert asked["folder"] == "shop"
+        assert asked["headers"]["x-pod-token"] == "t"  # as the server received them
+        assert json.loads(asked["headers"]["x-pod-call"]) == {
             "POD_HOPS": "1",
             "POD_TRACE_ID": TRACE_ID,
             "POD_PARENT_SPAN": SPAN_ID,
         }
-        assert json.loads(record.read_text(encoding="utf-8"))["folder"] == "shop"
     finally:
         server.terminate()
         server.wait(timeout=10)
@@ -399,9 +408,14 @@ def test_every_page_of_tools_is_read() -> None:
     assert asyncio.run(_ask_in(Session(), "Hello?")) == ("Hello?", False)
 
 
+def _a_stale_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A trace in this process's environment, as under a pod or from a shell that exported one."""
+    monkeypatch.setenv("POD_TRACE_ID", "ee" * 16)
+    monkeypatch.setenv("POD_PARENT_SPAN", "ff" * 8)
+
+
 def test_the_pod_joins_the_current_trace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("POD_TRACE_ID", raising=False)
-    monkeypatch.delenv("POD_PARENT_SPAN", raising=False)
+    _a_stale_trace(monkeypatch)
     record = tmp_path / "asked.json"
     fake_pod(tmp_path, record=record)
     with trace.use_span(NonRecordingSpan(TURN)):
@@ -413,16 +427,16 @@ def test_the_pod_joins_the_current_trace(tmp_path: Path, monkeypatch: pytest.Mon
 def test_with_no_current_trace_the_pod_starts_its_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("POD_TRACE_ID", raising=False)
-    monkeypatch.delenv("POD_PARENT_SPAN", raising=False)
+    _a_stale_trace(monkeypatch)
     _, record = asked(tmp_path)
     assert (record["trace"], record["parent"]) == (None, None)
+    assert record["headers"] is None  # over stdio
 
 
 def test_the_trace_follows_a_turn_run_inside_a_running_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("POD_TRACE_ID", raising=False)
+    _a_stale_trace(monkeypatch)
     record = tmp_path / "asked.json"
     fake_pod(tmp_path, record=record)
     spec = spec_in(tmp_path)
@@ -432,19 +446,17 @@ def test_the_trace_follows_a_turn_run_inside_a_running_loop(
             PodBackend().run(spec, CONVERSATION, ())
 
     asyncio.run(host())
-    assert json.loads(record.read_text(encoding="utf-8"))["trace"] == TRACE_ID
+    asked = json.loads(record.read_text(encoding="utf-8"))
+    assert (asked["trace"], asked["parent"]) == (TRACE_ID, SPAN_ID)
 
 
 @pytest.mark.parametrize(
     ("given", "kept"),
-    [
-        ({}, {}),
-        ({"x-pod-call": "not json"}, {}),
-        ({"x-pod-call": '["a list"]'}, {}),
-        ({"X-Pod-Call": '{"POD_HOPS": "2"}'}, {"POD_HOPS": "2"}),
-    ],
+    [({}, {}), ({"X-Pod-Call": '{"POD_HOPS": "2"}'}, {"POD_HOPS": "2"})],
 )
-def test_the_call_header_keeps_what_it_can(given: dict[str, str], kept: dict[str, str]) -> None:
+def test_the_call_header_keeps_the_specs_values(
+    given: dict[str, str], kept: dict[str, str]
+) -> None:
     from agent_commons.plugins.pod import _with_trace
 
     carried = {"POD_TRACE_ID": TRACE_ID}
