@@ -7,6 +7,15 @@ the schemas) pass through from the spec unchanged. Capabilities granted for the 
 the spec's own. The provider's key comes from its environment variable (`ANTHROPIC_API_KEY` for
 Anthropic), never from the spec.
 
+An MCP server is pydantic-ai's when it has a `url`. One with a `command` is started over stdio for
+the run, in the form the claude backend takes, which pydantic-ai's spec form can't express: an `id`,
+the `command`, its `args` and `env`, and `allowed_tools` to narrow what it offers. A command or arg
+beginning ./ or ../ is relative to the spec's folder. The server gets the environment mcp thinks
+safe to pass on (the PATH, the home folder) and the spec's `env` on top: not this process's secrets.
+
+    capabilities:
+      - MCP: {id: records, command: pod-server, args: [../pods/records], env: {POD_MODEL: haiku}}
+
     name: skeptic
     model: anthropic:claude-opus-5-5
     instructions: Doubt every claim until it has a source.
@@ -33,12 +42,13 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ..registry import BackendUnavailable
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Action, Message, Turn, Usage
-from ._common import run_to_completion
+from ._common import from_spec_folder, run_to_completion, string_map
 
 if TYPE_CHECKING:
     from pydantic_ai.messages import ModelMessage
@@ -58,6 +68,8 @@ CONVERSATION_NOTE = (
 )
 OPENING = "The conversation hasn't started. You speak first."
 AGAIN = "It's your turn again."
+STDIO_KEYS = frozenset({"id", "command", "args", "env", "allowed_tools", "include_instructions"})
+HTTP_ONLY = ("headers", "authorization_token")
 
 
 def _pydantic_ai() -> Any:
@@ -72,11 +84,101 @@ def _pydantic_ai() -> Any:
     return pydantic_ai
 
 
+@dataclass(frozen=True)
+class StdioServer:
+    """An MCP server this backend starts over stdio, checked."""
+
+    id: str
+    command: str
+    args: tuple[str, ...]
+    env: dict[str, str]
+    allowed_tools: tuple[str, ...] | None
+    include_instructions: bool
+
+
+def _over_stdio(capability: Capability) -> bool:
+    return capability.kind == "MCP" and "command" in capability.settings
+
+
+def _stdio_server(capability: Capability, name: str, spec: AgentSpec) -> StdioServer:
+    settings = capability.settings
+    server_id = settings.get("id")
+    if not isinstance(server_id, str) or not server_id:
+        raise SpecError(f"{name}: an MCP server over stdio needs 'id', the server's name")
+    where = f"{name}: MCP server {server_id!r}"
+    if "url" in settings:
+        raise SpecError(f"{where} needs 'url' or 'command', not both")
+    command = settings["command"]
+    if not isinstance(command, str):
+        raise SpecError(f"{where}: 'url' and 'command' must be strings")
+    for key in HTTP_ONLY:
+        if key in settings:
+            raise SpecError(f"{where}: {key!r} is for a server over HTTP")
+    unknown = sorted(set(settings) - STDIO_KEYS)
+    if unknown:
+        raise SpecError(f"{where}: a server over stdio doesn't take {', '.join(unknown)}")
+    args = settings.get("args", [])
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise SpecError(f"{where}: 'args' must be a list of strings")
+    env = string_map(settings.get("env", {}), "env", where)
+    allowed = settings.get("allowed_tools")
+    if allowed is not None and (
+        not isinstance(allowed, list) or not allowed or not all(isinstance(t, str) for t in allowed)
+    ):
+        raise SpecError(
+            f"{where}: 'allowed_tools' must be a list of tool names, leave it out for all"
+        )
+    include = settings.get("include_instructions", True)
+    if not isinstance(include, bool):
+        raise SpecError(f"{where}: 'include_instructions' must be true or false")
+    return StdioServer(
+        server_id,
+        from_spec_folder(command, spec.folder),
+        tuple(from_spec_folder(a, spec.folder) for a in args),
+        env,
+        None if allowed is None else tuple(allowed),
+        include,
+    )
+
+
+def stdio_servers(spec: AgentSpec, tools: Sequence[Capability]) -> list[StdioServer]:
+    """The MCP servers to start over stdio for a turn, the spec's and the turn's, checked."""
+    capabilities = [*spec.capabilities, *tools]
+    servers = [_stdio_server(c, spec.name, spec) for c in capabilities if _over_stdio(c)]
+    named = [s.id for s in servers] + [
+        c.settings["id"]
+        for c in capabilities
+        if c.kind == "MCP" and not _over_stdio(c) and "id" in c.settings
+    ]
+    doubled = sorted({n for n in named if named.count(n) > 1})
+    if doubled:
+        raise SpecError(f"{spec.name}: two MCP servers named {doubled[0]!r}")
+    return servers
+
+
+def _toolset(server: StdioServer) -> Any:
+    from fastmcp.client.transports import StdioTransport
+    from pydantic_ai.mcp import MCPToolset
+
+    toolset = MCPToolset(
+        StdioTransport(server.command, list(server.args), env=server.env or None),
+        id=server.id,
+        include_instructions=server.include_instructions,
+    )
+    if server.allowed_tools is None:
+        return toolset
+    allowed = server.allowed_tools
+    return toolset.filtered(lambda _ctx, tool: tool.name in allowed)
+
+
 def spec_dict(spec: AgentSpec, tools: Sequence[Capability]) -> dict[str, Any]:
-    """The pydantic-ai `AgentSpec` mapping for a spec, with the granted tools added."""
+    """The pydantic-ai `AgentSpec` mapping for a spec, with the granted tools added.
+
+    An MCP server started over stdio is left out: it goes to pydantic-ai as a toolset.
+    """
     if spec.model is None:
         raise SpecError(f"{spec.name}: a {NAME} agent needs 'model'")
-    capabilities = [*spec.capabilities, *tools]
+    capabilities = [c for c in [*spec.capabilities, *tools] if not _over_stdio(c)]
     data: dict[str, Any] = {
         "name": spec.name,
         "model": spec.model,
@@ -144,8 +246,11 @@ class PydanticAIBackend:
         """The pydantic-ai agent for the spec and the turn's tools, built but not run."""
         pydantic_ai = _pydantic_ai()
         data = spec_dict(spec, tools)
+        toolsets = [_toolset(s) for s in stdio_servers(spec, tools)]
         try:
-            return pydantic_ai.Agent.from_spec(data, model=self.model, tools=self.tools)
+            return pydantic_ai.Agent.from_spec(
+                data, model=self.model, tools=self.tools, toolsets=toolsets
+            )
         except (pydantic_ai.exceptions.UserError, ValueError) as error:
             raise SpecError(f"{spec.name}: {error}") from error
         except ImportError as error:

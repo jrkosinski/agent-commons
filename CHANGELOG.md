@@ -9,6 +9,9 @@ its GitHub release notes.
 
 ### Added
 
+- The pydantic-ai backend starts an MCP server with a `command` over stdio, in the form the claude
+  backend takes, which pydantic-ai's spec form can't express; a server with a `url` is still
+  pydantic-ai's own
 - A pod's turn joins the current OpenTelemetry span: the pod's server gets its trace and span ids
   as context-pods reads them, over stdio or HTTP. A spec that sets the trace itself is refused, as
   is an `x-pod-call` header that isn't a JSON object

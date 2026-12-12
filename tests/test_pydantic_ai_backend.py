@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -37,6 +39,7 @@ from agent_commons.plugins.pydantic_ai_backend import (
     history,
     spec_dict,
 )
+from fake_pod import fake_pod
 
 SKEPTIC = parse_spec(
     {
@@ -343,7 +346,7 @@ def test_check_builds_the_agent_with_the_turns_tools() -> None:
     backend_.check(SKEPTIC, _granted({"MCP": {"url": "https://example.invalid/mcp", "id": "x"}}))
     with pytest.raises(SpecError, match=r"skeptic: Capability 'Bogus' is not"):
         backend_.check(SKEPTIC, _granted({"Bogus": {}}))
-    with pytest.raises(SpecError, match=r"skeptic: Capability id 'x' is used by multiple"):
+    with pytest.raises(SpecError, match=r"skeptic: two MCP servers named 'x'"):
         backend_.check(WITH_MCP, _granted({"MCP": {"url": "https://other.invalid/mcp", "id": "x"}}))
 
 
@@ -387,3 +390,95 @@ def test_errors_during_the_run_are_mapped_too(
 
     with pytest.raises(expected, match=message):
         PydanticAIBackend(model=FunctionModel(model)).run(SKEPTIC, [], ())
+
+
+def _stdio_agent(folder: Path, server: dict[str, Any]) -> Any:
+    """A test-model agent, its spec in `folder`, with an MCP server it starts over stdio."""
+    return parse_spec(
+        {
+            "name": "archivist",
+            "model": "test",  # pydantic-ai's test model calls every tool it's offered
+            "instructions": "Ask the records.",
+            "capabilities": [{"MCP": {"id": "records", **server}}],
+        },
+        path=folder / "agent.yaml",
+    )
+
+
+def test_an_mcp_server_started_over_stdio(tmp_path: Path) -> None:
+    record = tmp_path / "asked.json"
+    fake_pod(tmp_path, record=record)
+    spec = _stdio_agent(
+        tmp_path, {"command": "./pod-server", "args": ["shop"], "env": {"POD_MODEL": "haiku"}}
+    )
+    turn = PydanticAIBackend().run(spec, CONVERSATION, ())
+    assert {a.tool for a in turn.actions} == {"ask", "describe"}
+    assert all(a.ok for a in turn.actions)
+    asked = json.loads(record.read_text(encoding="utf-8"))
+    assert asked["folder"] == "shop"  # args, as given
+    assert asked["pod_model"] == "haiku"  # env, beside mcp's safe defaults
+
+
+def test_a_granted_stdio_server_is_started_for_the_turn(tmp_path: Path) -> None:
+    record = tmp_path / "asked.json"
+    command = fake_pod(tmp_path, record=record)
+    granted = parse_spec(
+        {
+            "name": "t",
+            "instructions": "x",
+            "capabilities": [{"MCP": {"id": "pod", "command": command, "args": ["shop"]}}],
+        }
+    ).capabilities
+    turn = PydanticAIBackend().run(SKEPTIC, [], granted)  # the test model calls tools on opening
+    assert "ask" in {a.tool for a in turn.actions}
+    assert record.exists()
+
+
+def test_a_stdio_servers_tools_can_be_narrowed(tmp_path: Path) -> None:
+    record = tmp_path / "asked.json"
+    fake_pod(tmp_path, record=record)
+    spec = _stdio_agent(tmp_path, {"command": "./pod-server", "allowed_tools": ["describe"]})
+    turn = PydanticAIBackend().run(spec, CONVERSATION, ())
+    assert [a.tool for a in turn.actions] == ["describe"]
+    assert not record.exists()
+
+
+@pytest.mark.parametrize(
+    ("server", "message"),
+    [
+        ({"command": 3}, r"'url' and 'command' must be strings"),
+        ({"command": "s", "url": "https://x.invalid"}, r"needs 'url' or 'command', not both"),
+        ({"command": "s", "args": "a"}, r"'args' must be a list of strings"),
+        ({"command": "s", "env": {"A": 1}}, r"'env' must map names to strings"),
+        ({"command": "s", "headers": {"A": "b"}}, r"'headers' is for a server over HTTP"),
+        ({"command": "s", "authorization_token": "t"}, r"'authorization_token' is for a server"),
+        ({"command": "s", "allowed_tools": []}, r"'allowed_tools' must be a list of tool names"),
+        ({"command": "s", "tool_prefix": "p"}, r"a server over stdio doesn't take tool_prefix"),
+        ({"command": "s", "include_instructions": "yes"}, r"'include_instructions' must be true"),
+    ],
+)
+def test_a_stdio_server_it_cannot_start_is_refused(
+    tmp_path: Path, server: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(SpecError, match=rf"archivist: MCP server 'records'.*{message}"):
+        PydanticAIBackend().check(_stdio_agent(tmp_path, server))
+
+
+def test_a_stdio_server_needs_an_id(tmp_path: Path) -> None:
+    spec = parse_spec(
+        {
+            "name": "archivist",
+            "model": "test",
+            "instructions": "x",
+            "capabilities": [{"MCP": {"command": "s"}}],
+        },
+        path=tmp_path / "agent.yaml",
+    )
+    with pytest.raises(SpecError, match=r"archivist: an MCP server over stdio needs 'id'"):
+        PydanticAIBackend().check(spec)
+
+
+def test_a_stdio_server_may_not_share_an_id(tmp_path: Path) -> None:
+    granted = _granted({"MCP": {"id": "records", "url": "https://other.invalid/mcp"}})
+    with pytest.raises(SpecError, match=r"archivist: two MCP servers named 'records'"):
+        PydanticAIBackend().check(_stdio_agent(tmp_path, {"command": "s"}), granted)
