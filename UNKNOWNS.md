@@ -5,6 +5,12 @@ a change answers it.
 
 ## 2026-12-12
 
+- **A pod's answer carries its footer.** A pod's `ask` ends its answer with its sources and a line
+  of turns, cost and seconds, and the pod backend keeps them in the turn's text. A conversation may
+  want them as the turn's metadata rather than its words; that would read context-pods' format
+- **A pod server per turn.** Over stdio the pod's server starts for each turn and stops after it,
+  about a second each. A conversation of many turns could keep it up, or use a server already
+  running over HTTP (context-pods' `running.py` keeps them), which `url` already reaches
 - **Reads outside the folder on a binary without `--restricted`.** On Claude Code 2.1.346,
   `--restricted` confines the read tools to the folder, and the live check confirmed it. On an older
   binary, with project settings only, the refusal rests on the permission mode approving nothing

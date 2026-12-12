@@ -9,6 +9,8 @@ its GitHub release notes.
 
 ### Added
 
+- The `pod` backend, behind the `pod` extra: a context pod over MCP, started with `pod-server` over
+  stdio or reached at a URL, takes its turn by answering the conversation through its `ask`
 - The `claude` backend: headless Claude Code on the machine's login, the spec's instructions in
   place of Claude Code's system prompt, the conversation on standard input, and the turn confined
   to the built-in read tools and MCP servers the spec grants

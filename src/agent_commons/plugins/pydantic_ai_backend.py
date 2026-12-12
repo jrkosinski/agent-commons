@@ -31,15 +31,14 @@ shouldn't call home. A program that imports pydantic-ai itself before this modul
 
 from __future__ import annotations
 
-import asyncio
-import concurrent.futures
 import os
-from collections.abc import Coroutine, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..registry import BackendUnavailable
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Action, Message, Turn, Usage
+from ._common import run_to_completion
 
 if TYPE_CHECKING:
     from pydantic_ai.messages import ModelMessage
@@ -71,20 +70,6 @@ def _pydantic_ai() -> Any:
             f"the {NAME} backend needs the extra: pip install 'agentcommons[{NAME}]'"
         ) from error
     return pydantic_ai
-
-
-def _run_to_completion(work: Coroutine[Any, Any, Any]) -> Any:
-    """Run a coroutine to the end on a loop of its own, which is closed afterwards.
-
-    Here when this thread has no running loop; on a thread of its own when it has one (an async
-    service, a notebook, a server built on top), since a loop can't be started inside another.
-    """
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.run(work)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(asyncio.run, work).result()
 
 
 def spec_dict(spec: AgentSpec, tools: Sequence[Capability]) -> dict[str, Any]:
@@ -176,7 +161,7 @@ class PydanticAIBackend:
             raise BackendUnavailable(f"{spec.name}: {error}") from error
         prior = history(spec.name, messages)
         try:
-            result = _run_to_completion(agent.run(None, message_history=prior))
+            result = run_to_completion(agent.run(None, message_history=prior))
         except user_error as error:
             raise SpecError(f"{spec.name}: {error}") from error
         except ImportError as error:
