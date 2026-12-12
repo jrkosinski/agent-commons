@@ -4,8 +4,10 @@ A spec is a YAML (or JSON) mapping. `name` and `instructions` are required. `bac
 runs the agent and defaults to `pydantic-ai`, which is what a spec written for pydantic-ai's
 `Agent.from_file` means. `capabilities` is a list of one-key mappings, each key the capability's
 kind (`MCP`, `Skills`) and its value that capability's settings. `options` holds whatever the
-backend itself needs; the spec doesn't look inside it. An unknown top-level key is refused, since a
-misspelt one would otherwise be ignored in silence.
+backend itself needs; the spec doesn't look inside it. pydantic-ai's other fields (`model_settings`,
+`retries`, `end_strategy`, `tool_timeout`, `metadata`, `$schema` and the schemas) are kept in
+`extra`, unread, for the backend that understands them. An unknown top-level key is refused, since
+a misspelt one would otherwise be ignored in silence.
 """
 
 from __future__ import annotations
@@ -20,9 +22,25 @@ import yaml
 
 DEFAULT_BACKEND = "pydantic-ai"
 
-KNOWN_KEYS = frozenset(
+OWN_KEYS = frozenset(
     {"name", "backend", "model", "description", "instructions", "capabilities", "options"}
 )
+# The rest of pydantic-ai's AgentSpec, passed through to a backend that reads them. `$schema` is
+# how a spec file names its JSON schema; `json_schema_path` is the same field's Python name.
+PASSTHROUGH_KEYS = frozenset(
+    {
+        "$schema",
+        "json_schema_path",
+        "deps_schema",
+        "output_schema",
+        "model_settings",
+        "retries",
+        "end_strategy",
+        "tool_timeout",
+        "metadata",
+    }
+)
+KNOWN_KEYS = OWN_KEYS | PASSTHROUGH_KEYS
 
 
 class SpecError(ValueError):
@@ -48,6 +66,7 @@ class AgentSpec:
     description: str | None = None
     capabilities: tuple[Capability, ...] = ()
     options: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    extra: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     path: Path | None = None
 
     @property
@@ -105,6 +124,7 @@ def parse_spec(data: object, *, path: Path | None = None) -> AgentSpec:
         raise SpecError("'capabilities' must be a list")
     capabilities = tuple(_capability(item, i) for i, item in enumerate(capabilities_data))
     options = _mapping(mapping.get("options") or {}, "'options'")
+    extra = MappingProxyType({k: mapping[k] for k in sorted(PASSTHROUGH_KEYS) if k in mapping})
     return AgentSpec(
         name=name,
         instructions=instructions,
@@ -113,6 +133,7 @@ def parse_spec(data: object, *, path: Path | None = None) -> AgentSpec:
         description=_text(mapping, "description", required=False),
         capabilities=capabilities,
         options=options,
+        extra=extra,
         path=path,
     )
 

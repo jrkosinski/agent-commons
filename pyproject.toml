@@ -21,12 +21,19 @@ classifiers = [
 [project.urls]
 Repository = "https://github.com/jrkosinski/agent-commons"
 
+# The backends that need more than the standard library bring their own extra.
+[project.optional-dependencies]
+pydantic-ai = [
+    "pydantic-ai-slim[anthropic,mcp]>=2.81,<3",
+]
+
 [project.scripts]
 agent-commons = "agent_commons.cli:main"
 
 # The backends this package ships. Another package adds its own under the same group.
 [project.entry-points."agent_commons.backends"]
 scripted = "agent_commons.backends.scripted:ScriptedBackend"
+pydantic-ai = "agent_commons.backends.pydantic_ai_backend:PydanticAIBackend"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -87,6 +94,9 @@ addopts = [
     "--strict-config",
     "--strict-markers",
     "--disable-socket",
+    # asyncio wakes its event loop through a Unix socket pair, which reaches nothing outside the
+    # process; the network stays blocked.
+    "--allow-unix-socket",
 ]
 xfail_strict = true
 filterwarnings = ["error"]
@@ -102,6 +112,8 @@ exclude_also = ["if TYPE_CHECKING:"]
 
 [dependency-groups]
 dev = [
+    # The pydantic-ai extra, so its backend's tests run; the same constraint as the extra's.
+    "pydantic-ai-slim[anthropic,mcp]>=2.81,<3",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",

@@ -1,8 +1,9 @@
 """The backend registry: what runs an agent, found by entry point.
 
-A backend is any object with a `name` and a `run`. Packages register one under the entry point
-group `agent_commons.backends`, the name as the key and a class or factory taking no arguments as
-the value. `backends()` reads the group once per process.
+A backend is any object with a `name` and a `run`, and optionally a `check(spec)` that raises
+`SpecError` for a spec it would refuse, without running anything. Packages register one under the
+entry point group `agent_commons.backends`, the name as the key and a class or factory taking no
+arguments as the value. `backends()` reads the group once per process.
 """
 
 from __future__ import annotations
@@ -38,6 +39,10 @@ class Backend(Protocol):
         ...
 
 
+class BackendUnavailable(RuntimeError):
+    """A backend is installed but can't run: a dependency it needs is missing, say."""
+
+
 class UnknownBackend(LookupError):
     """A spec names a backend no installed package provides."""
 
@@ -60,6 +65,15 @@ def backends() -> dict[str, Backend]:
             continue
         if isinstance(candidate, Backend):
             found[entry.name] = candidate
+    return found
+
+
+def check_spec(spec: AgentSpec) -> Backend:
+    """The backend a spec names, once it has said the spec can run. Raises what `run` would."""
+    found = backend(spec.backend)
+    check = getattr(found, "check", None)
+    if callable(check):
+        check(spec)
     return found
 
 

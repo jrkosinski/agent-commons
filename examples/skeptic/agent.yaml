@@ -1,7 +1,7 @@
 # A spec in pydantic-ai's AgentSpec shape with a model and an MCP capability. No backend field, so it
-# means pydantic-ai, which isn't shipped yet: `agent-commons check` says so.
+# means pydantic-ai. Running it needs the pydantic-ai extra and ANTHROPIC_API_KEY in the environment.
 name: skeptic
-model: anthropic:claude-sonnet-5-5
+model: anthropic:claude-opus-5-5
 description: Doubts every claim until it has a source.
 instructions: |
   You doubt every claim until someone gives a source for it. Ask for one, briefly.
