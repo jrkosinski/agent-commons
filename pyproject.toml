@@ -26,6 +26,10 @@ Repository = "https://github.com/jrkosinski/agent-commons"
 pydantic-ai = [
     "pydantic-ai-slim[anthropic,mcp]>=2.81,<3",
 ]
+pod = [
+    "httpx2>=2.18,<3",
+    "mcp>=2.3,<3",
+]
 
 [project.scripts]
 agent-commons = "agent_commons.cli:main"
@@ -35,6 +39,7 @@ agent-commons = "agent_commons.cli:main"
 scripted = "agent_commons.plugins.scripted:ScriptedBackend"
 pydantic-ai = "agent_commons.plugins.pydantic_ai_backend:PydanticAIBackend"
 claude = "agent_commons.plugins.claude_code:ClaudeCodeBackend"
+pod = "agent_commons.plugins.pod:PodBackend"
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
@@ -113,8 +118,10 @@ exclude_also = ["if TYPE_CHECKING:"]
 
 [dependency-groups]
 dev = [
-    # The pydantic-ai extra, so its backend's tests run; the same constraint as the extra's.
+    # The extras, so their backends' tests run; the same constraints as the extras'.
     "pydantic-ai-slim[anthropic,mcp]>=2.81,<3",
+    "httpx2>=2.18,<3",
+    "mcp>=2.3,<3",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",

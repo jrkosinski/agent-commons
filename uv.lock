@@ -23,12 +23,18 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+pod = [
+    { name = "httpx2" },
+    { name = "mcp" },
+]
 pydantic-ai = [
     { name = "pydantic-ai-slim", extra = ["anthropic", "mcp"] },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "httpx2" },
+    { name = "mcp" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pydantic-ai-slim", extra = ["anthropic", "mcp"] },
@@ -48,13 +54,17 @@ workflows = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx2", marker = "extra == 'pod'", specifier = ">=2.18,<3" },
+    { name = "mcp", marker = "extra == 'pod'", specifier = ">=2.3,<3" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "mcp"], marker = "extra == 'pydantic-ai'", specifier = ">=2.81,<3" },
     { name = "pyyaml", specifier = ">=6.0.3,<7" },
 ]
-provides-extras = ["pydantic-ai"]
+provides-extras = ["pydantic-ai", "pod"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "httpx2", specifier = ">=2.18,<3" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "pre-commit", specifier = ">=4.7.0" },
     { name = "pydantic-ai-slim", extras = ["anthropic", "mcp"], specifier = ">=2.81,<3" },

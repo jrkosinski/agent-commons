@@ -34,14 +34,13 @@ inside the VS Code extension. Adapted from context-pods' `claude.py`.
 
 from __future__ import annotations
 
-import html
 import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +49,7 @@ from typing import Any
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Action, Message, Turn, Usage
+from ._common import from_spec_folder, string_map, transcript
 
 NAME = "claude"
 BINARY_ENV = "AGENT_COMMONS_CLAUDE"
@@ -178,14 +178,6 @@ class Settings:
     cwd: Path | None
 
 
-def _names(value: Any, what: str, where: str) -> dict[str, str]:
-    if not isinstance(value, Mapping) or not all(
-        isinstance(k, str) and isinstance(v, str) for k, v in value.items()
-    ):
-        raise SpecError(f"{where}: {what!r} must map names to strings")
-    return dict(value)
-
-
 def _plain_name(value: str, where: str) -> str:
     if not NAME_PATTERN.fullmatch(value):
         raise SpecError(
@@ -193,13 +185,6 @@ def _plain_name(value: str, where: str) -> str:
             "the characters Claude Code keeps in a tool's name"
         )
     return value
-
-
-def _from_spec(path: str, folder: Path | None) -> str:
-    """A path beginning ./ or ../ is relative to the spec's folder; anything else stays as it is."""
-    if folder is None or not path.startswith(("./", "../")):
-        return path
-    return str((folder / path).resolve())
 
 
 def _server(
@@ -225,7 +210,7 @@ def _server(
         raise SpecError(f"{where} needs 'url' or 'command', not both")
     if isinstance(url, str):
         server: dict[str, Any] = {"type": "http", "url": url}
-        headers = _names(settings.get("headers", {}), "headers", where)
+        headers = string_map(settings.get("headers", {}), "headers", where)
         token = settings.get("authorization_token")
         if token is not None:
             if not isinstance(token, str):
@@ -242,11 +227,11 @@ def _server(
             raise SpecError(f"{where}: 'args' must be a list of strings")
         server = {
             "type": "stdio",
-            "command": _from_spec(run, folder),
-            "args": [_from_spec(a, folder) for a in args],
+            "command": from_spec_folder(run, folder),
+            "args": [from_spec_folder(a, folder) for a in args],
         }
         if "env" in settings:
-            server["env"] = _names(settings["env"], "env", where)
+            server["env"] = string_map(settings["env"], "env", where)
     else:
         raise SpecError(f"{where}: 'url' and 'command' must be strings")
     if "allowed_tools" not in settings:
@@ -351,11 +336,6 @@ def write_config(settings: Settings, folder: Path) -> Path:
     return path
 
 
-def _tagged(message: Message) -> str:
-    content = re.sub(r"<(/?message)", r"&lt;\1", message.content, flags=re.IGNORECASE)
-    return f'<message from="{html.escape(message.speaker)}">\n{content}\n</message>'
-
-
 def prompt(name: str, messages: Sequence[Message]) -> str:
     """The conversation so far, as the turn's prompt: each message in a tag naming its speaker.
 
@@ -363,8 +343,7 @@ def prompt(name: str, messages: Sequence[Message]) -> str:
     """
     if not messages:
         return OPENING.format(name=name)
-    transcript = "\n\n".join(_tagged(m) for m in messages)
-    return PROMPT.format(transcript=transcript, name=name)
+    return PROMPT.format(transcript=transcript(messages), name=name)
 
 
 def _text_of(content: Any) -> str:

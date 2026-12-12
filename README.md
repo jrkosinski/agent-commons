@@ -15,9 +15,10 @@ print(turn.text, turn.actions, turn.usage)
 The spec is [pydantic-ai's `AgentSpec`](https://pydantic.dev/docs/ai/core-concepts/agent-spec/)
 shape with one field added, `backend`, which names what runs the agent. A backend is a plugin: a
 desire-paths context pod, headless Claude Code, pydantic-ai itself, a remote agent over A2A. This
-package ships three: `scripted`, which replays lines from the spec and calls no model;
-`pydantic-ai`, pydantic-ai's own `Agent.from_spec` on any model it knows; and `claude`, headless
-Claude Code on whatever login the machine has. The others come in pull requests from here.
+package ships four: `scripted`, which replays lines from the spec and calls no model;
+`pydantic-ai`, pydantic-ai's own `Agent.from_spec` on any model it knows; `claude`, headless
+Claude Code on whatever login the machine has; and `pod`, a context pod answering through its `ask`.
+A2A comes in a pull request from here.
 
 The package does one thing. It doesn't serve an agent over MCP or A2A, schedule anything, forward
 tokens or fetch specs from a repository; whoever needs those builds them on top. `docs/decisions/0001`
@@ -25,12 +26,12 @@ says why.
 
 ## Status
 
-The spec, the interface, the registry, the command line, and three backends: `scripted`,
-`pydantic-ai` and `claude`. The claude backend has made a real call; the pydantic-ai backend has
-run on pydantic-ai's offline models only so far.
+The spec, the interface, the registry, the command line, and four backends: `scripted`,
+`pydantic-ai`, `claude` and `pod`. The claude and pod backends have made real calls; the
+pydantic-ai backend has run on pydantic-ai's offline models only so far.
 
-Install with `pip install agentcommons` once it's on PyPI, or `agentcommons[pydantic-ai]` for the
-pydantic-ai backend; the repo is `agent-commons`, and PyPI had that name already
+Install with `pip install agentcommons` once it's on PyPI, `agentcommons[pydantic-ai]` for the
+pydantic-ai backend, or `agentcommons[pod]` for the pod backend; the repo is `agent-commons`, and PyPI had that name already
 (`docs/decisions/0004`).
 
 ## The Spec
@@ -94,8 +95,34 @@ plugin that fails to import is skipped, and the rest still load.
 | `scripted` | Replays `options.lines`, one per turn; no model | Shipped |
 | `claude` | Headless Claude Code (`claude -p`), confined to what the spec grants | Shipped |
 | `pydantic-ai` | `Agent.from_spec`, the model through any provider pydantic-ai knows; the `pydantic-ai` extra | Shipped |
-| `pod` | A desire-paths context pod: the messages become an `ask` | Planned |
+| `pod` | A context pod over MCP: the conversation becomes an `ask`; the `pod` extra | Shipped |
 | `a2a` | A remote agent through its agent card | Planned |
+
+### The pod Backend
+
+A context pod takes its turn by answering a question: the spec's instructions, the conversation so
+far with each message in a tag naming its speaker, and a request for its next message. The pod is
+reached over MCP, as any agent reaches one, with no context-pods code imported.
+
+```yaml
+name: shop-data
+backend: pod
+model: haiku                    # the model the pod's ask runs on, as POD_MODEL; its own when left out
+instructions: Answer from the shop's own figures, in two sentences.
+options:
+  pod: ../pods/shop-data        # the pod's folder, relative to the spec; pod-server starts it
+  command: pod-server           # what starts it, when it isn't pod-server on the PATH; ./ is the spec's
+  env: {POD_FEATURES_OFF: learning}   # added to this process's environment for the server
+  timeout: 900                  # seconds the ask has; the server's shutdown isn't counted
+```
+
+For a pod server already running over HTTP, `url` and `headers` take the place of `pod`, `command`
+and `env`, and the server keeps its own model, so `model` is refused. Any other option is refused
+too. A server started over stdio lives for the turn. What the pod did to answer (its sources,
+its model, its tokens) stays inside it, so the turn has no actions and no usage. A pod brings its
+own tools, so a spec with capabilities is refused and a turn's are ignored. The pod's `ask` failing
+is `TurnFailed` with what the pod said, and a server that stops is `TurnFailed` with what it wrote
+to stderr. A server with no `ask`, or one whose `ask` takes no question, isn't a pod: `SpecError`.
 
 ### The pydantic-ai Backend
 
