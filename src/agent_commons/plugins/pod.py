@@ -23,22 +23,26 @@ connected to.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import os
 import shutil
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, TextIO, cast
 
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Message, Turn
-from ._common import run_to_completion, string_map, transcript
+from ._common import from_spec_folder, run_to_completion, string_map, transcript
 
 NAME = "pod"
 DEFAULT_COMMAND = "pod-server"
 DEFAULT_TIMEOUT = 900.0
+OPTIONS = frozenset({"pod", "url", "command", "env", "headers", "timeout"})
+MODEL_ENV = "POD_MODEL"  # what pod-server reads for the model its ask runs on
+NEEDS_EXTRA = f"the {NAME} backend needs the mcp package: pip install 'agentcommons[pod]'"
 
 QUESTION = """{instructions}
 
@@ -60,6 +64,7 @@ class Settings:
     """Where the pod is and how long it has, checked."""
 
     timeout: float
+    model: str | None = None
     folder: Path | None = None
     command: str = DEFAULT_COMMAND
     env: dict[str, str] = field(default_factory=dict)
@@ -79,6 +84,10 @@ def settings_for(spec: AgentSpec) -> Settings:
         raise SpecError(
             f"{name}: a pod brings its own tools; the {NAME} backend takes no capabilities"
         )
+    unknown = sorted(set(options) - OPTIONS)
+    if unknown:
+        listed = ", ".join(f"options.{key}" for key in unknown)
+        raise SpecError(f"{name}: the {NAME} backend doesn't take {listed}")
     pod, url = options.get("pod"), options.get("url")
     if (pod is None) == (url is None):
         raise SpecError(
@@ -89,8 +98,13 @@ def settings_for(spec: AgentSpec) -> Settings:
     if isinstance(timeout, bool) or not isinstance(timeout, int | float) or timeout <= 0:
         raise SpecError(f"{name}: options.timeout must be a number of seconds above zero")
     if url is not None:
-        if not isinstance(url, str):
-            raise SpecError(f"{name}: options.url must be a string")
+        if not isinstance(url, str) or not url:
+            raise SpecError(f"{name}: options.url must be the pod server's URL")
+        if spec.model is not None:
+            raise SpecError(
+                f"{name}: a running pod server keeps its own model; leave model out, or start "
+                "the pod here with options.pod"
+            )
         for key in ("command", "env"):
             if key in options:
                 raise SpecError(
@@ -111,7 +125,19 @@ def settings_for(spec: AgentSpec) -> Settings:
     if not isinstance(command, str):
         raise SpecError(f"{name}: options.command must be a string")
     env = string_map(options.get("env", {}), "options.env", name)
-    return Settings(float(timeout), folder=folder, command=command, env=env)
+    if spec.model is not None:
+        if MODEL_ENV in env:
+            raise SpecError(
+                f"{name}: model and options.env's {MODEL_ENV} both name the pod's model; keep one"
+            )
+        env[MODEL_ENV] = spec.model
+    return Settings(
+        float(timeout),
+        model=env.get(MODEL_ENV),
+        folder=folder,
+        command=from_spec_folder(command, spec.folder),
+        env=env,
+    )
 
 
 def question(spec: AgentSpec, messages: Sequence[Message]) -> str:
@@ -124,60 +150,71 @@ def question(spec: AgentSpec, messages: Sequence[Message]) -> str:
 
 
 class _NotAPod(Exception):
-    def __init__(self, tools: list[str]) -> None:
-        super().__init__(", ".join(tools) or "nothing")
+    """Why the server isn't a pod."""
 
 
-async def _ask_in(session: Any, text: str, timeout: float) -> tuple[str, bool]:
+async def _tools(session: Any) -> dict[str, Any]:
+    from mcp.types import PaginatedRequestParams
+
+    tools: dict[str, Any] = {}
+    page = await session.list_tools()
+    while True:
+        tools.update((t.name, t) for t in page.tools)
+        if not page.next_cursor:
+            return tools
+        page = await session.list_tools(params=PaginatedRequestParams(cursor=page.next_cursor))
+
+
+async def _ask_in(session: Any, text: str) -> tuple[str, bool]:
+    """Ask the pod on an open session: its answer, and whether the ask failed."""
     from mcp.types import CallToolResult, TextContent
 
     await session.initialize()
-    tools = {t.name: t for t in (await session.list_tools()).tools}
+    tools = await _tools(session)
     if "ask" not in tools:
-        raise _NotAPod(sorted(tools))
+        raise _NotAPod(f"it has no ask tool, only {', '.join(sorted(tools)) or 'nothing'}")
     schema = tools["ask"].input_schema or {}
     names = list(schema.get("required") or []) or list(schema.get("properties") or {})
-    arguments = {names[0]: text} if names else {}
-    result = await session.call_tool("ask", arguments, read_timeout_seconds=timeout)
-    if not isinstance(result, CallToolResult):
-        return "the pod's ask wanted more than an answer", True
+    if not names:
+        raise _NotAPod("its ask takes no question")
+    # With call_tool's default flags, any result but a tool's own is raised, not returned.
+    result = cast("CallToolResult", await session.call_tool("ask", {names[0]: text}))
     said = "\n".join(c.text for c in result.content if isinstance(c, TextContent))
     return said, bool(result.is_error)
 
 
 async def _ask(settings: Settings, text: str, errors: TextIO) -> tuple[str, bool]:
+    """Open a session with the pod and ask it. The deadline is the ask's, not the shutdown's."""
     from mcp import ClientSession
 
-    async with asyncio.timeout(settings.timeout):
-        if settings.url is None:
-            from mcp import StdioServerParameters
-            from mcp.client.stdio import stdio_client
+    if settings.url is None:
+        from mcp import StdioServerParameters
+        from mcp.client.stdio import stdio_client
 
-            params = StdioServerParameters(
-                command=settings.command,
-                args=[str(settings.folder)],
-                env={**os.environ, **settings.env},
-            )
-            async with (
-                stdio_client(params, errlog=errors) as (read, write),
-                ClientSession(read, write) as session,
-            ):
-                return await _ask_in(session, text, settings.timeout)
-        import httpx2
-        from mcp.client.streamable_http import streamable_http_client
-
-        client = httpx2.AsyncClient(
-            headers=settings.headers, timeout=httpx2.Timeout(30.0, read=settings.timeout + 30)
+        params = StdioServerParameters(
+            command=settings.command,
+            args=[str(settings.folder)],
+            env={**os.environ, **settings.env},
         )
         async with (
-            client,
-            streamable_http_client(settings.url, http_client=client, terminate_on_close=False) as (
-                read,
-                write,
-            ),
+            stdio_client(params, errlog=errors) as (read, write),
             ClientSession(read, write) as session,
         ):
-            return await _ask_in(session, text, settings.timeout)
+            async with asyncio.timeout(settings.timeout):
+                return await _ask_in(session, text)
+    import httpx2
+    from mcp.client.streamable_http import streamable_http_client
+
+    client = httpx2.AsyncClient(
+        headers=settings.headers, timeout=httpx2.Timeout(30.0, read=settings.timeout + 30)
+    )
+    async with (
+        client,
+        streamable_http_client(settings.url, http_client=client) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        async with asyncio.timeout(settings.timeout):
+            return await _ask_in(session, text)
 
 
 def _innermost(error: BaseException) -> BaseException:
@@ -199,6 +236,8 @@ class PodBackend:
     def check(self, spec: AgentSpec) -> None:
         """Refuse a spec this backend can't run, and say when the pod's server can't be started."""
         settings = settings_for(spec)
+        if importlib.util.find_spec("mcp") is None:
+            raise BackendUnavailable(NEEDS_EXTRA)
         if settings.url is None:
             _runnable(settings.command, spec.name)
 
@@ -213,23 +252,21 @@ class PodBackend:
         settings = settings_for(spec)
         if settings.url is None:
             _runnable(settings.command, spec.name)
-        with tempfile.TemporaryFile("w+", encoding="utf-8") as errors:
+        with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errors:
             try:
                 said, failed = run_to_completion(_ask(settings, question(spec, messages), errors))
             except ImportError as error:
-                raise BackendUnavailable(
-                    f"the {NAME} backend needs the mcp package: pip install 'agentcommons[pod]'"
-                ) from error
+                raise BackendUnavailable(NEEDS_EXTRA) from error
             except Exception as error:
                 raise _failure(spec.name, settings, _innermost(error), errors) from error
         if failed:
             raise TurnFailed(f"{spec.name}: {settings.where} failed: {said or 'no word why'}")
-        return Turn(text=said, model=spec.model)
+        return Turn(text=said, model=settings.model)
 
 
 def _failure(name: str, settings: Settings, error: BaseException, errors: TextIO) -> Exception:
     if isinstance(error, _NotAPod):
-        return SpecError(f"{name}: {settings.where} isn't a pod: it has no ask tool, only {error}")
+        return SpecError(f"{name}: {settings.where} isn't a pod: {error}")
     if isinstance(error, TimeoutError):
         return TurnFailed(f"{name}: no reply within {settings.timeout:g} seconds")
     if isinstance(error, OSError) and settings.url is None:
@@ -238,4 +275,5 @@ def _failure(name: str, settings: Settings, error: BaseException, errors: TextIO
         )
     errors.seek(0)
     said = errors.read().strip()[-500:]
-    return TurnFailed(f"{name}: {settings.where} failed: {said or error or type(error).__name__}")
+    failure = f"{name}: {settings.where} failed: {str(error) or type(error).__name__}"
+    return TurnFailed(f"{failure}; the server said: {said}" if said else failure)

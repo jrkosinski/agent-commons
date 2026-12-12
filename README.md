@@ -107,19 +107,22 @@ reached over MCP, as any agent reaches one, with no context-pods code imported.
 ```yaml
 name: shop-data
 backend: pod
+model: haiku                    # the model the pod's ask runs on, as POD_MODEL; its own when left out
 instructions: Answer from the shop's own figures, in two sentences.
 options:
   pod: ../pods/shop-data        # the pod's folder, relative to the spec; pod-server starts it
-  command: pod-server           # what starts it, when it isn't pod-server on the PATH
-  env: {POD_MODEL: haiku}       # added to this process's environment for the server
-  timeout: 900                  # seconds before the turn fails
+  command: pod-server           # what starts it, when it isn't pod-server on the PATH; ./ is the spec's
+  env: {POD_FEATURES_OFF: learning}   # added to this process's environment for the server
+  timeout: 900                  # seconds the ask has; the server's shutdown isn't counted
 ```
 
 For a pod server already running over HTTP, `url` and `headers` take the place of `pod`, `command`
-and `env`. A server started over stdio lives for the turn. What the pod did to answer (its sources,
+and `env`, and the server keeps its own model, so `model` is refused. Any other option is refused
+too. A server started over stdio lives for the turn. What the pod did to answer (its sources,
 its model, its tokens) stays inside it, so the turn has no actions and no usage. A pod brings its
 own tools, so a spec with capabilities is refused and a turn's are ignored. The pod's `ask` failing
-is `TurnFailed` with what the pod said; a server with no `ask` isn't a pod, and that's `SpecError`.
+is `TurnFailed` with what the pod said, and a server that stops is `TurnFailed` with what it wrote
+to stderr. A server with no `ask`, or one whose `ask` takes no question, isn't a pod: `SpecError`.
 
 ### The pydantic-ai Backend
 

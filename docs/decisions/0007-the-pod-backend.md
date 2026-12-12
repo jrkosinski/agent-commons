@@ -6,7 +6,9 @@ Decided 2026-12-12.
 
 The `pod` backend asks the pod's own `ask` tool one question for each turn: the spec's instructions,
 the conversation so far with each message in a `<message from="speaker">` tag, and a request for the
-pod's next message, as the spec names it. The answer is the turn.
+pod's next message, as the spec names it. The answer is the turn. The spec's `model` reaches a pod
+started here as `POD_MODEL`, the variable pod-server reads, and the turn reports it; a pod server
+already running keeps its own, and a spec that names one for it is refused.
 
 The pod is reached over MCP with the `mcp` package, behind the `pod` extra: `pod-server <folder>`
 over stdio, started for the turn, or a pod server already running at a URL. No context-pods code is

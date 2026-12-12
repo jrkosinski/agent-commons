@@ -27,6 +27,7 @@ pydantic-ai = [
     "pydantic-ai-slim[anthropic,mcp]>=2.81,<3",
 ]
 pod = [
+    "httpx2>=2.18,<3",
     "mcp>=2.3,<3",
 ]
 
@@ -119,6 +120,7 @@ exclude_also = ["if TYPE_CHECKING:"]
 dev = [
     # The extras, so their backends' tests run; the same constraints as the extras'.
     "pydantic-ai-slim[anthropic,mcp]>=2.81,<3",
+    "httpx2>=2.18,<3",
     "mcp>=2.3,<3",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",

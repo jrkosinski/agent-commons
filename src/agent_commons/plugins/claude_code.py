@@ -49,7 +49,7 @@ from typing import Any
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Action, Message, Turn, Usage
-from ._common import string_map, transcript
+from ._common import from_spec_folder, string_map, transcript
 
 NAME = "claude"
 BINARY_ENV = "AGENT_COMMONS_CLAUDE"
@@ -187,13 +187,6 @@ def _plain_name(value: str, where: str) -> str:
     return value
 
 
-def _from_spec(path: str, folder: Path | None) -> str:
-    """A path beginning ./ or ../ is relative to the spec's folder; anything else stays as it is."""
-    if folder is None or not path.startswith(("./", "../")):
-        return path
-    return str((folder / path).resolve())
-
-
 def _server(
     capability: Capability, name: str, folder: Path | None
 ) -> tuple[str, dict[str, Any], tuple[str, ...]]:
@@ -234,8 +227,8 @@ def _server(
             raise SpecError(f"{where}: 'args' must be a list of strings")
         server = {
             "type": "stdio",
-            "command": _from_spec(run, folder),
-            "args": [_from_spec(a, folder) for a in args],
+            "command": from_spec_folder(run, folder),
+            "args": [from_spec_folder(a, folder) for a in args],
         }
         if "env" in settings:
             server["env"] = string_map(settings["env"], "env", where)

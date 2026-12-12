@@ -93,11 +93,52 @@ def test_the_ask_input_is_found_by_its_schema(tmp_path: Path) -> None:
     assert record["question"].startswith("Answer from the figures.")
 
 
-def test_the_model_is_the_specs_when_it_names_one(tmp_path: Path) -> None:
-    fake_pod(tmp_path)
+def test_the_specs_model_is_the_pods(tmp_path: Path) -> None:
+    record = tmp_path / "asked.json"
+    fake_pod(tmp_path, record=record)
     spec = spec_in(tmp_path)
     named = parse_spec({**_fields(spec), "model": "haiku"}, path=spec.path)
     assert PodBackend().run(named, CONVERSATION, ()).model == "haiku"
+    assert json.loads(record.read_text(encoding="utf-8"))["pod_model"] == "haiku"
+
+
+def test_the_model_set_in_env_is_reported(tmp_path: Path) -> None:
+    turn, _ = asked(tmp_path, options=", env: {POD_MODEL: sonnet}")
+    assert turn.model == "sonnet"
+
+
+def test_a_relative_command_is_the_specs(tmp_path: Path) -> None:
+    fake_pod(tmp_path)
+    spec = spec_in(tmp_path)
+    relative = parse_spec(
+        {**_fields(spec), "options": {**spec.options, "command": "./pod-server"}}, path=spec.path
+    )
+    PodBackend().check(relative)
+    assert PodBackend().run(relative, CONVERSATION, ()).text == "A pod's answer."
+
+
+def test_an_ask_that_takes_no_question_is_not_a_pod(tmp_path: Path) -> None:
+    fake_pod(tmp_path, argument="")
+    with pytest.raises(SpecError, match=r"isn't a pod: its ask takes no question"):
+        PodBackend().run(spec_in(tmp_path), CONVERSATION, ())
+
+
+def test_an_answer_near_the_deadline_is_kept(tmp_path: Path) -> None:
+    fake_pod(tmp_path, linger=6)  # the server takes its time to stop, after answering
+    assert PodBackend().run(spec_in(tmp_path, ", timeout: 2"), CONVERSATION, ()).text
+
+
+def test_bytes_on_stderr_that_are_not_text_still_fail_the_turn(tmp_path: Path) -> None:
+    fake_pod(tmp_path, refuse=b"bad \xff bytes")
+    with pytest.raises(TurnFailed, match=r"bad .* bytes"):
+        PodBackend().run(spec_in(tmp_path), CONVERSATION, ())
+
+
+def test_check_needs_the_extra(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_pod(tmp_path)
+    monkeypatch.setitem(sys.modules, "mcp", None)
+    with pytest.raises(BackendUnavailable, match=r"agentcommons\[pod\]"):
+        PodBackend().check(spec_in(tmp_path))
 
 
 def _fields(spec: Any) -> dict[str, Any]:
@@ -123,7 +164,9 @@ def test_a_server_with_no_ask_is_not_a_pod(tmp_path: Path) -> None:
 
 def test_a_server_that_exits_fails_the_turn_with_what_it_said(tmp_path: Path) -> None:
     fake_pod(tmp_path, refuse="POD.md: the Store section needs a Host")
-    with pytest.raises(TurnFailed, match=r"^shop: .*the Store section needs a Host"):
+    with pytest.raises(
+        TurnFailed, match=r"^shop: .* failed: .+; the server said: POD\.md: the Store section"
+    ):
         PodBackend().run(spec_in(tmp_path), CONVERSATION, ())
 
 
@@ -186,18 +229,28 @@ def test_it_runs_inside_a_running_loop(tmp_path: Path) -> None:
         ({"pod": "shop", "env": {"A": 1}}, r"'options\.env' must map names to strings"),
         ({"pod": "shop", "headers": {"A": "b"}}, r"options\.headers is for a pod server over HTTP"),
         ({"pod": "shop", "timeout": 0}, r"options\.timeout must be a number of seconds"),
-        ({"url": 3}, r"options\.url must be a string"),
+        ({"url": 3}, r"options\.url must be the pod server's URL"),
         ({"url": "http://x", "headers": "h"}, r"'options\.headers' must map names to strings"),
         ({"url": "http://x", "env": {"A": "b"}}, r"options\.env is for a pod started here"),
         ({"url": "http://x", "command": "c"}, r"options\.command is for a pod started here"),
+        ({"url": ""}, r"options\.url must be the pod server's URL"),
+        ({"url": "http://x", "model": "haiku"}, r"keeps its own model"),
+        (
+            {"pod": "shop", "model": "haiku", "env": {"POD_MODEL": "opus"}},
+            r"model and options\.env's POD_MODEL",
+        ),
+        ({"pod": "shop", "timout": 30}, r"the pod backend doesn't take options\.timout"),
     ],
 )
 def test_specs_it_cannot_run_are_refused(
     tmp_path: Path, options: dict[str, Any], message: str
 ) -> None:
     a_pod(tmp_path / "shop")
+    options = dict(options)
+    model = options.pop("model", None)
     spec = parse_spec(
-        {"name": "shop", "backend": "pod", "instructions": "x", "options": options},
+        {"name": "shop", "backend": "pod", "instructions": "x", "options": options}
+        | ({"model": model} if model else {}),
         path=tmp_path / "agent.yaml",
     )
     with pytest.raises(SpecError, match=message):
@@ -229,7 +282,17 @@ def test_check_passes_a_pod_it_can_start(tmp_path: Path) -> None:
 
 @pytest.mark.enable_socket
 @pytest.mark.allow_hosts(["127.0.0.1"])
-def test_a_pod_server_over_http(tmp_path: Path) -> None:
+def test_a_pod_server_over_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import mcp.client.streamable_http as http
+
+    opened: list[dict[str, Any]] = []
+    real = http.streamable_http_client
+
+    def spy(url: str, **options: Any) -> Any:
+        opened.append({k: v for k, v in options.items() if k != "http_client"})
+        return real(url, **options)
+
+    monkeypatch.setattr(http, "streamable_http_client", spy)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -254,6 +317,7 @@ def test_a_pod_server_over_http(tmp_path: Path) -> None:
         )
         PodBackend().check(spec)
         assert PodBackend().run(spec, CONVERSATION, ()).text == "A pod's answer."
+        assert opened == [{}]  # the library's default: the session is closed after the turn
         assert json.loads(record.read_text(encoding="utf-8"))["folder"] == "shop"
     finally:
         server.terminate()
@@ -290,23 +354,29 @@ def _wait_for(port: int) -> None:
     raise AssertionError(f"the stand-in pod never listened on {port}")
 
 
-def test_an_ask_that_wants_more_than_an_answer_fails() -> None:
+def test_every_page_of_tools_is_read() -> None:
     from types import SimpleNamespace
 
-    from mcp.types import Result
+    from mcp.types import CallToolResult, TextContent
 
     from agent_commons.plugins.pod import _ask_in
+
+    schema = {"properties": {"question": {"type": "string"}}, "required": ["question"]}
 
     class Session:
         async def initialize(self) -> None:
             return None
 
-        async def list_tools(self) -> Any:
-            return SimpleNamespace(tools=[SimpleNamespace(name="ask", input_schema=None)])
+        async def list_tools(self, params: Any = None) -> Any:
+            if params is None:
+                return SimpleNamespace(tools=[_tool("describe", {})], next_cursor="2")
+            assert params.cursor == "2"
+            return SimpleNamespace(tools=[_tool("ask", schema)], next_cursor=None)
 
-        async def call_tool(self, *_: Any, **__: Any) -> Result:
-            return Result()
+        async def call_tool(self, _tool: str, arguments: dict[str, str], **_: Any) -> Any:
+            return CallToolResult(content=[TextContent(type="text", text=arguments["question"])])
 
-    said, failed = asyncio.run(_ask_in(Session(), "Hello?", 5))
-    assert failed
-    assert "more than an answer" in said
+    def _tool(name: str, input_schema: dict[str, Any]) -> Any:
+        return SimpleNamespace(name=name, input_schema=input_schema)
+
+    assert asyncio.run(_ask_in(Session(), "Hello?")) == ("Hello?", False)

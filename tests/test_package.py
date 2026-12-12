@@ -39,3 +39,9 @@ def test_backends_stays_the_function_once_a_backend_is_imported() -> None:
         [sys.executable, "-c", script], capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_the_pod_extra_declares_what_the_backend_imports() -> None:
+    project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+    names = {re.split(r"[<>=\[ ]", d)[0] for d in project["optional-dependencies"]["pod"]}
+    assert {"mcp", "httpx2"} <= names

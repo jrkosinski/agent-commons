@@ -3,8 +3,8 @@
 Started as `pod-server <folder>`, it serves over stdio the tools it's given, as a pod does; with
 `--http <port>` first, it serves over HTTP on localhost. Its `ask` records the question, the folder
 and the environment's POD_MODEL as JSON when told where, waits when told to, then answers or fails
-as it's told. It can exit before serving, with a word on stderr, as a pod-server refusing its POD.md
-would. It makes no model call.
+as it's told. It can warn on stderr as it starts, exit before serving with a word on stderr (as a
+pod-server refusing its POD.md would), or linger as it exits. It makes no model call.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 SCRIPT = """#!{python}
-import json, os, sys, time
+import atexit, json, os, sys, time
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -22,9 +22,14 @@ port = None
 if args[:1] == ["--http"]:
     port, args = int(args[1]), args[2:]
 folder = args[0] if args else ""
+if {warn!r}:
+    sys.stderr.write({warn!r})
+    sys.stderr.flush()
 if {refuse!r}:
-    sys.stderr.write({refuse!r})
+    sys.stderr.buffer.write({refuse!r})
     sys.exit(2)
+if {linger!r}:
+    atexit.register(time.sleep, {linger!r})
 server = MCPServer("fake-pod")
 
 
@@ -34,10 +39,10 @@ def describe() -> str:
 
 
 if {ask!r}:
-    def ask({argument}: str) -> str:
+    def ask({parameters}) -> str:
         if {record!r}:
             with open({record!r}, "w") as file:
-                json.dump({{"question": {argument}, "folder": folder,
+                json.dump({{"question": {question}, "folder": folder,
                            "pod_model": os.environ.get("POD_MODEL")}}, file)
         time.sleep({delay!r})
         if {fail!r}:
@@ -62,7 +67,9 @@ def fake_pod(
     ask: bool = True,
     delay: float = 0,
     fail: str = "",
-    refuse: str = "",
+    refuse: str | bytes = "",
+    warn: str = "",
+    linger: float = 0,
     name: str = "pod-server",
 ) -> str:
     """Write the stand-in into `folder` and return its path."""
@@ -72,11 +79,14 @@ def fake_pod(
             python=sys.executable,
             reply=reply,
             record=str(record) if record else "",
-            argument=argument,
+            parameters=f"{argument}: str" if argument else "",
+            question=argument or "None",
             ask=ask,
             delay=delay,
             fail=fail,
-            refuse=refuse,
+            refuse=refuse.encode() if isinstance(refuse, str) else refuse,
+            warn=warn,
+            linger=linger,
         ),
         encoding="utf-8",
     )

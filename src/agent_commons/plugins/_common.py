@@ -7,6 +7,7 @@ import concurrent.futures
 import html
 import re
 from collections.abc import Coroutine, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from ..spec import SpecError
@@ -45,3 +46,10 @@ def string_map(value: Any, what: str, where: str) -> dict[str, str]:
     ):
         raise SpecError(f"{where}: {what!r} must map names to strings")
     return dict(value)
+
+
+def from_spec_folder(path: str, folder: Path | None) -> str:
+    """A path beginning ./ or ../ is relative to the spec's folder; anything else stays as it is."""
+    if folder is None or not path.startswith(("./", "../")):
+        return path
+    return str((folder / path).resolve())
