@@ -478,6 +478,20 @@ def test_a_stdio_server_keeps_its_environment() -> None:
     }
 
 
+def test_a_stdio_servers_environment_can_name_this_processs_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("THE_POD_KEY", "for-the-pod")
+    monkeypatch.delenv("NO_SUCH_KEY", raising=False)
+    env = {"POD_KEY": "${THE_POD_KEY}", "POD_TIER": "${NO_SUCH_TIER:-small}"}
+    server = {"command": "pod-server", "id": "shop", "env": env}
+    servers = settings_for(spec_of(capabilities=[{"MCP": server}]), ()).servers
+    assert servers["shop"]["env"] == {"POD_KEY": "for-the-pod", "POD_TIER": "small"}
+    unset = {**server, "env": {"POD_KEY": "${NO_SUCH_KEY}"}}
+    with pytest.raises(SpecError, match=r"MCP server 'shop': \$\{NO_SUCH_KEY\} isn't set"):
+        settings_for(spec_of(capabilities=[{"MCP": unset}]), ())
+
+
 def test_an_error_result_without_text_names_its_kind(tmp_path: Path) -> None:
     event = result_event("", is_error=True)
     binary = fake_claude(tmp_path, result=event)

@@ -43,11 +43,17 @@ from opentelemetry import trace
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Message, Turn
-from ._common import from_spec_folder, run_to_completion, string_map, transcript
+from ._common import (
+    ANSWER_TIMEOUT,
+    from_spec_folder,
+    run_to_completion,
+    string_map,
+    transcript,
+)
 
 NAME = "pod"
 DEFAULT_COMMAND = "pod-server"
-DEFAULT_TIMEOUT = 900.0
+DEFAULT_TIMEOUT = ANSWER_TIMEOUT
 OPTIONS = frozenset({"pod", "url", "command", "env", "headers", "timeout"})
 MODEL_ENV = "POD_MODEL"  # what pod-server reads for the model its ask runs on
 NEEDS_EXTRA = f"the {NAME} backend needs the mcp package: pip install 'agentcommons[pod]'"

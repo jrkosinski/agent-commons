@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextvars
 
+import pytest
 from opentelemetry import trace
 from opentelemetry.trace import NonRecordingSpan, SpanContext
 
-from agent_commons.plugins._common import run_to_completion
+from agent_commons import SpecError
+from agent_commons.plugins._common import expanded, plain_name, run_to_completion
 
 SPAN = SpanContext(trace_id=0xAB << 120, span_id=0xCD << 56, is_remote=False)
 WHO: contextvars.ContextVar[str] = contextvars.ContextVar("who", default="nobody")
@@ -36,3 +38,20 @@ def test_here_the_work_runs_in_the_callers_context() -> None:
             assert run_to_completion(_seen()) == (SPAN.span_id, "the caller")
     finally:
         WHO.reset(token)
+
+
+def test_expanded_fills_in_each_variable_and_leaves_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("A_KEY", "k")
+    monkeypatch.setenv("EMPTY", "")
+    monkeypatch.delenv("UNSET", raising=False)
+    assert expanded("${A_KEY}-${UNSET:-d}-${EMPTY:-d}-$A_KEY-${", "w") == "k-d--$A_KEY-${"
+    with pytest.raises(SpecError, match=r"^w: \$\{UNSET\} isn't set, and has no default$"):
+        expanded("${UNSET}", "w")
+
+
+def test_plain_name_refuses_what_a_tools_name_cant_hold() -> None:
+    assert plain_name("records-2_b", "w") == "records-2_b"
+    with pytest.raises(SpecError, match=r"^w: 'a.b' may hold only letters"):
+        plain_name("a.b", "w")

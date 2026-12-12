@@ -26,6 +26,7 @@ from agent_commons import (
     Capability,
     Message,
     SpecError,
+    TurnFailed,
     agent_from,
     backend,
     parse_spec,
@@ -38,6 +39,7 @@ from agent_commons.plugins.pydantic_ai_backend import (
     actions_of,
     history,
     spec_dict,
+    stdio_servers,
 )
 from fake_pod import fake_pod
 
@@ -412,26 +414,41 @@ def test_an_mcp_server_started_over_stdio(tmp_path: Path) -> None:
         tmp_path, {"command": "./pod-server", "args": ["shop"], "env": {"POD_MODEL": "haiku"}}
     )
     turn = PydanticAIBackend().run(spec, CONVERSATION, ())
-    assert {a.tool for a in turn.actions} == {"ask", "describe"}
+    assert {a.tool for a in turn.actions} == {"records_ask", "records_describe"}
     assert all(a.ok for a in turn.actions)
     asked = json.loads(record.read_text(encoding="utf-8"))
     assert asked["folder"] == "shop"  # args, as given
     assert asked["pod_model"] == "haiku"  # env, beside mcp's safe defaults
+    assert Path(asked["cwd"]).resolve() == tmp_path.resolve()  # in the spec's folder
 
 
 def test_a_granted_stdio_server_is_started_for_the_turn(tmp_path: Path) -> None:
     record = tmp_path / "asked.json"
     command = fake_pod(tmp_path, record=record)
-    granted = parse_spec(
-        {
-            "name": "t",
-            "instructions": "x",
-            "capabilities": [{"MCP": {"id": "pod", "command": command, "args": ["shop"]}}],
-        }
-    ).capabilities
+    granted = _granted({"MCP": {"id": "pod", "command": command, "args": ["shop"]}})
     turn = PydanticAIBackend().run(SKEPTIC, [], granted)  # the test model calls tools on opening
-    assert "ask" in {a.tool for a in turn.actions}
-    assert record.exists()
+    assert "pod_ask" in {a.tool for a in turn.actions}
+    asked = json.loads(record.read_text(encoding="utf-8"))
+    assert asked["cwd"] == str(Path.cwd())  # a spec with no folder leaves it where it is
+
+
+def test_two_stdio_servers_keep_their_tools_apart(tmp_path: Path) -> None:
+    for name in ("records", "ledger"):
+        fake_pod(tmp_path, name=name)
+    spec = parse_spec(
+        {
+            "name": "archivist",
+            "model": "test",
+            "instructions": "Ask them both.",
+            "capabilities": [
+                {"MCP": {"id": "records", "command": "./records"}},
+                {"MCP": {"id": "ledger", "command": "./ledger", "allowed_tools": ["ask"]}},
+            ],
+        },
+        path=tmp_path / "agent.yaml",
+    )
+    turn = PydanticAIBackend().run(spec, CONVERSATION, ())
+    assert {a.tool for a in turn.actions} == {"records_ask", "records_describe", "ledger_ask"}
 
 
 def test_a_stdio_servers_tools_can_be_narrowed(tmp_path: Path) -> None:
@@ -439,8 +456,113 @@ def test_a_stdio_servers_tools_can_be_narrowed(tmp_path: Path) -> None:
     fake_pod(tmp_path, record=record)
     spec = _stdio_agent(tmp_path, {"command": "./pod-server", "allowed_tools": ["describe"]})
     turn = PydanticAIBackend().run(spec, CONVERSATION, ())
-    assert [a.tool for a in turn.actions] == ["describe"]
+    assert [a.tool for a in turn.actions] == ["records_describe"]
     assert not record.exists()
+
+
+def test_a_stdio_server_gets_none_of_this_processs_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "asked.json"
+    fake_pod(tmp_path, record=record, watch=("ANTHROPIC_API_KEY", "POD_KEY", "POD_TIER"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-not-for-the-pod")
+    monkeypatch.setenv("THE_POD_KEY", "for-the-pod")
+    monkeypatch.delenv("NO_SUCH_TIER", raising=False)
+    env = {"POD_KEY": "${THE_POD_KEY}", "POD_TIER": "${NO_SUCH_TIER:-small}"}
+    PydanticAIBackend().run(_stdio_agent(tmp_path, {"command": "./pod-server", "env": env}), [], ())
+    watched = json.loads(record.read_text(encoding="utf-8"))["watched"]
+    assert watched == {"ANTHROPIC_API_KEY": None, "POD_KEY": "for-the-pod", "POD_TIER": "small"}
+
+
+def test_an_env_value_naming_an_unset_variable_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_SUCH_KEY", raising=False)
+    spec = _stdio_agent(tmp_path, {"command": "s", "env": {"POD_KEY": "a-${NO_SUCH_KEY}"}})
+    with pytest.raises(SpecError, match=r"MCP server 'records': \$\{NO_SUCH_KEY\} isn't set"):
+        PydanticAIBackend().check(spec)
+
+
+@pytest.mark.parametrize(
+    ("pod", "command", "said"),
+    [
+        ({"refuse": "no POD.md here"}, "./pod-server", "Connection closed"),
+        ({}, "./missing", "No such file"),
+    ],
+)
+def test_a_stdio_server_that_wont_start_fails_the_turn(
+    tmp_path: Path, pod: dict[str, Any], command: str, said: str
+) -> None:
+    fake_pod(tmp_path, **pod)
+    spec = _stdio_agent(tmp_path, {"command": command})
+    with pytest.raises(
+        TurnFailed, match=rf"^archivist: MCP server 'records' didn't start: .*{said}"
+    ):
+        PydanticAIBackend().run(spec, CONVERSATION, ())
+
+
+def test_a_stdio_server_has_a_while_to_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_commons.plugins.pydantic_ai_backend as module
+
+    fake_pod(tmp_path, start_delay=1.5)
+    spec = _stdio_agent(tmp_path, {"command": "./pod-server"})
+    monkeypatch.setattr(module, "START_TIMEOUT", 0.3)
+    with pytest.raises(TurnFailed, match=r"MCP server 'records' didn't start"):
+        PydanticAIBackend().run(spec, CONVERSATION, ())
+    monkeypatch.setattr(module, "START_TIMEOUT", 10.0)  # more than pydantic-ai's own 5 seconds
+    assert PydanticAIBackend().run(spec, CONVERSATION, ()).actions
+
+
+def _asks_once(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    """A model that asks the records once, then says what came back."""
+    del info
+    answers = [
+        p for m in messages for p in m.parts if p.part_kind in ("tool-return", "retry-prompt")
+    ]
+    if answers:
+        return ModelResponse(parts=[TextPart(str(answers[-1].content))])
+    return ModelResponse(parts=[ToolCallPart("records_ask", {"question": "q"}, tool_call_id="one")])
+
+
+def test_a_stdio_servers_call_has_a_while_to_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import agent_commons.plugins.pydantic_ai_backend as module
+
+    fake_pod(tmp_path, delay=1.0)
+    spec = _stdio_agent(tmp_path, {"command": "./pod-server"})
+    backend_ = PydanticAIBackend(model=FunctionModel(_asks_once))
+    monkeypatch.setattr(module, "CALL_TIMEOUT", 0.2)
+    assert "timed out" in backend_.run(spec, CONVERSATION, ()).text
+    monkeypatch.setattr(module, "CALL_TIMEOUT", 5.0)
+    assert backend_.run(spec, CONVERSATION, ()).text == "A pod's answer."
+
+
+def test_a_model_that_gives_up_fails_the_turn() -> None:
+    def retries(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages, info
+        return ModelResponse(parts=[ToolCallPart("fussy", {}, tool_call_id="one")])
+
+    def fussy() -> int:
+        """Never satisfied."""
+        from pydantic_ai import ModelRetry
+
+        raise ModelRetry("try again")
+
+    backend_ = PydanticAIBackend(model=FunctionModel(retries), tools=[Tool(fussy)])
+    with pytest.raises(TurnFailed, match=r"^skeptic: .*'fussy' exceeded max retries"):
+        backend_.run(SKEPTIC, [], ())
+
+
+def test_a_stdio_server_without_fastmcp_is_backend_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "fastmcp.client.transports", None)
+    spec = _stdio_agent(tmp_path, {"command": "s"})
+    with pytest.raises(BackendUnavailable, match=r"^archivist: .*pip install 'agentcommons"):
+        PydanticAIBackend().check(spec)
 
 
 @pytest.mark.parametrize(
@@ -455,13 +577,19 @@ def test_a_stdio_servers_tools_can_be_narrowed(tmp_path: Path) -> None:
         ({"command": "s", "allowed_tools": []}, r"'allowed_tools' must be a list of tool names"),
         ({"command": "s", "tool_prefix": "p"}, r"a server over stdio doesn't take tool_prefix"),
         ({"command": "s", "include_instructions": "yes"}, r"'include_instructions' must be true"),
+        ({"command": "s", "id": "the records"}, r"may hold only letters, digits, '_' and '-'"),
     ],
 )
 def test_a_stdio_server_it_cannot_start_is_refused(
     tmp_path: Path, server: dict[str, Any], message: str
 ) -> None:
-    with pytest.raises(SpecError, match=rf"archivist: MCP server 'records'.*{message}"):
+    with pytest.raises(SpecError, match=rf"archivist: MCP server.*{message}"):
         PydanticAIBackend().check(_stdio_agent(tmp_path, server))
+
+
+def test_a_stdio_server_takes_what_the_claude_backend_takes(tmp_path: Path) -> None:
+    server = {"command": "s", "url": None, "description": "d", "defer_loading": False}
+    PydanticAIBackend().check(_stdio_agent(tmp_path, server))  # no effect on a local server
 
 
 def test_a_stdio_server_needs_an_id(tmp_path: Path) -> None:
@@ -482,3 +610,18 @@ def test_a_stdio_server_may_not_share_an_id(tmp_path: Path) -> None:
     granted = _granted({"MCP": {"id": "records", "url": "https://other.invalid/mcp"}})
     with pytest.raises(SpecError, match=r"archivist: two MCP servers named 'records'"):
         PydanticAIBackend().check(_stdio_agent(tmp_path, {"command": "s"}), granted)
+
+
+def test_only_named_servers_can_share_a_name(tmp_path: Path) -> None:
+    unnamed = _granted(
+        {"MCP": {"url": "https://one.invalid/mcp", "id": None}},
+        {"MCP": {"url": "https://two.invalid/mcp", "id": None}},
+    )
+    PydanticAIBackend().check(_stdio_agent(tmp_path, {"command": "s"}), unnamed)
+
+
+def test_a_checked_stdio_server_is_a_value() -> None:
+    spec = _stdio_agent(Path("/x"), {"command": "s", "env": {"A": "b"}})
+    [server] = stdio_servers(spec, ())
+    assert hash(server) == hash(stdio_servers(spec, ())[0])
+    assert server.env == (("A", "b"),)
