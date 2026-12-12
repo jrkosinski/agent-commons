@@ -101,7 +101,9 @@ plugin that fails to import is skipped, and the rest still load.
 ### The pod Backend
 
 A context pod takes its turn by answering a question: the spec's instructions, the conversation so
-far with each message in a tag naming its speaker, and a request for its next message. The pod is
+far with each message in a tag naming its speaker, and a request for its next message. A turn run
+inside an OpenTelemetry span takes the span to the pod (`POD_TRACE_ID` and `POD_PARENT_SPAN`, or
+the `x-pod-call` header over HTTP), so the pod's own telemetry joins the caller's trace. The pod is
 reached over MCP, as any agent reaches one, with no context-pods code imported.
 
 ```yaml

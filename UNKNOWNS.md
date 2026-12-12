@@ -36,5 +36,8 @@ a change answers it.
   protection is switched on, which needs the first CI run so the check names exist
 - **PyPI's trusted publisher isn't set up.** The release workflow is ready; PyPI has to be told
   the project (`agentcommons`), the repo, the workflow and the environment before the first tag
-- **Trace ids.** `Turn` reports no trace. The conversation platform assigns spans itself; a
-  backend that produces its own trace (a pod's `ask` does) has nowhere to put it yet
+- **Trace ids, settled for pods.** `Turn` still reports no trace, and needn't: a turn run inside an
+  OpenTelemetry span carries the span to the pod, whose own telemetry then names it as the parent
+  (decision 0008). The claude and pydantic-ai backends don't carry it yet: pydantic-ai's spans
+  follow the current one when `options.instrument` is on, and whether Claude Code takes a parent
+  span from its environment is untested

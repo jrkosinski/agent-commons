@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
 from agent_commons import (
     BackendUnavailable,
@@ -25,6 +27,12 @@ from agent_commons import (
 )
 from agent_commons.plugins.pod import PodBackend, question
 from fake_pod import a_pod, fake_pod
+
+TRACE_ID = "ab" * 16
+SPAN_ID = "cd" * 8
+TURN = SpanContext(
+    trace_id=int(TRACE_ID, 16), span_id=int(SPAN_ID, 16), is_remote=False, trace_flags=TraceFlags(1)
+)
 
 CONVERSATION = [
     Message("host", "Begin."),
@@ -286,10 +294,12 @@ def test_a_pod_server_over_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     import mcp.client.streamable_http as http
 
     opened: list[dict[str, Any]] = []
+    sent: list[dict[str, str]] = []
     real = http.streamable_http_client
 
     def spy(url: str, **options: Any) -> Any:
         opened.append({k: v for k, v in options.items() if k != "http_client"})
+        sent.append(dict(options["http_client"].headers))
         return real(url, **options)
 
     monkeypatch.setattr(http, "streamable_http_client", spy)
@@ -311,13 +321,20 @@ def test_a_pod_server_over_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
                 "instructions": "Answer from the figures.",
                 "options": {
                     "url": f"http://127.0.0.1:{port}/mcp",
-                    "headers": {"X-Pod-Token": "t"},
+                    "headers": {"X-Pod-Token": "t", "X-Pod-Call": '{"POD_HOPS": "1"}'},
                 },
             }
         )
         PodBackend().check(spec)
-        assert PodBackend().run(spec, CONVERSATION, ()).text == "A pod's answer."
+        with trace.use_span(NonRecordingSpan(TURN)):
+            assert PodBackend().run(spec, CONVERSATION, ()).text == "A pod's answer."
         assert opened == [{}]  # the library's default: the session is closed after the turn
+        assert sent[0]["x-pod-token"] == "t"
+        assert json.loads(sent[0]["x-pod-call"]) == {
+            "POD_HOPS": "1",
+            "POD_TRACE_ID": TRACE_ID,
+            "POD_PARENT_SPAN": SPAN_ID,
+        }
         assert json.loads(record.read_text(encoding="utf-8"))["folder"] == "shop"
     finally:
         server.terminate()
@@ -380,3 +397,58 @@ def test_every_page_of_tools_is_read() -> None:
         return SimpleNamespace(name=name, input_schema=input_schema)
 
     assert asyncio.run(_ask_in(Session(), "Hello?")) == ("Hello?", False)
+
+
+def test_the_pod_joins_the_current_trace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("POD_TRACE_ID", raising=False)
+    monkeypatch.delenv("POD_PARENT_SPAN", raising=False)
+    record = tmp_path / "asked.json"
+    fake_pod(tmp_path, record=record)
+    with trace.use_span(NonRecordingSpan(TURN)):
+        PodBackend().run(spec_in(tmp_path), CONVERSATION, ())
+    asked = json.loads(record.read_text(encoding="utf-8"))
+    assert (asked["trace"], asked["parent"]) == (TRACE_ID, SPAN_ID)
+
+
+def test_with_no_current_trace_the_pod_starts_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("POD_TRACE_ID", raising=False)
+    monkeypatch.delenv("POD_PARENT_SPAN", raising=False)
+    _, record = asked(tmp_path)
+    assert (record["trace"], record["parent"]) == (None, None)
+
+
+def test_the_trace_follows_a_turn_run_inside_a_running_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("POD_TRACE_ID", raising=False)
+    record = tmp_path / "asked.json"
+    fake_pod(tmp_path, record=record)
+    spec = spec_in(tmp_path)
+
+    async def host() -> None:
+        with trace.use_span(NonRecordingSpan(TURN)):
+            PodBackend().run(spec, CONVERSATION, ())
+
+    asyncio.run(host())
+    assert json.loads(record.read_text(encoding="utf-8"))["trace"] == TRACE_ID
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [
+        ({}, {}),
+        ({"x-pod-call": "not json"}, {}),
+        ({"x-pod-call": '["a list"]'}, {}),
+        ({"X-Pod-Call": '{"POD_HOPS": "2"}'}, {"POD_HOPS": "2"}),
+    ],
+)
+def test_the_call_header_keeps_what_it_can(given: dict[str, str], kept: dict[str, str]) -> None:
+    from agent_commons.plugins.pod import _with_trace
+
+    carried = {"POD_TRACE_ID": TRACE_ID}
+    assert _with_trace({"a": "b"}, {}) == {"a": "b"}
+    headers = _with_trace({"a": "b", **given}, carried)
+    assert headers["a"] == "b"
+    assert json.loads(headers["x-pod-call"]) == {**kept, **carried}

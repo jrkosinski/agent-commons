@@ -2,9 +2,10 @@
 
 Started as `pod-server <folder>`, it serves over stdio the tools it's given, as a pod does; with
 `--http <port>` first, it serves over HTTP on localhost. Its `ask` records the question, the folder
-and the environment's POD_MODEL as JSON when told where, waits when told to, then answers or fails
-as it's told. It can warn on stderr as it starts, exit before serving with a word on stderr (as a
-pod-server refusing its POD.md would), or linger as it exits. It makes no model call.
+and the environment's POD_MODEL, POD_TRACE_ID and POD_PARENT_SPAN as JSON when told where, waits
+when told to, then answers or fails as it's told. It can warn on stderr as it starts, exit before
+serving with a word on stderr (as a pod-server refusing its POD.md would), or linger as it exits.
+It makes no model call.
 """
 
 from __future__ import annotations
@@ -43,7 +44,9 @@ if {ask!r}:
         if {record!r}:
             with open({record!r}, "w") as file:
                 json.dump({{"question": {question}, "folder": folder,
-                           "pod_model": os.environ.get("POD_MODEL")}}, file)
+                           "pod_model": os.environ.get("POD_MODEL"),
+                           "trace": os.environ.get("POD_TRACE_ID"),
+                           "parent": os.environ.get("POD_PARENT_SPAN")}}, file)
         time.sleep({delay!r})
         if {fail!r}:
             raise ToolError({fail!r})

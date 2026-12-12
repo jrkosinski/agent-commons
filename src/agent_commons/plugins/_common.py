@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextvars
 import html
 import re
 from collections.abc import Coroutine, Mapping, Sequence
@@ -29,14 +30,16 @@ def run_to_completion(work: Coroutine[Any, Any, Any]) -> Any:
     """Run a coroutine to the end on a loop of its own, which is closed afterwards.
 
     Here when this thread has no running loop; on a thread of its own when it has one (an async
-    service, a notebook, a server built on top), since a loop can't be started inside another.
+    service, a notebook, a server built on top), since a loop can't be started inside another. The
+    caller's context goes with it either way, the current trace span among it.
     """
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(work)
+    context = contextvars.copy_context()
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(asyncio.run, work).result()
+        return pool.submit(context.run, asyncio.run, work).result()
 
 
 def string_map(value: Any, what: str, where: str) -> dict[str, str]:

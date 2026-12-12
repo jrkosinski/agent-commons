@@ -9,6 +9,10 @@ its GitHub release notes.
 
 ### Added
 
+- A pod's turn joins the current OpenTelemetry span: the pod's server gets its trace and span ids
+  as context-pods reads them, over stdio or HTTP
+- `opentelemetry-api` as a dependency: the API alone, which does nothing until a program installs
+  an SDK
 - The `pod` backend, behind the `pod` extra: a context pod over MCP, started with `pod-server` over
   stdio or reached at a URL, takes its turn by answering the conversation through its `ask`
 - The `claude` backend: headless Claude Code on the machine's login, the spec's instructions in
@@ -26,6 +30,8 @@ its GitHub release notes.
 
 ### Changed
 
+- A backend's work run on a worker thread, inside a caller's running event loop, takes the
+  caller's context with it, the current span included
 - The backends this package ships moved from `agent_commons.backends` to `agent_commons.plugins`,
   so the registry's `backends()` keeps its name once one of them is imported. The entry point group
   is still `agent_commons.backends`
