@@ -13,7 +13,10 @@ GREETER = str(EXAMPLES / "greeter" / "agent.yaml")
 SKEPTIC = str(EXAMPLES / "skeptic" / "agent.yaml")
 
 
-def test_check_reports_each_spec(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+def test_check_reports_each_spec(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a stand-in; nothing is called")
     broken = tmp_path / "broken.yaml"
     broken.write_text("name: b\n", encoding="utf-8")
     nope = tmp_path / "nope.yaml"
@@ -25,6 +28,14 @@ def test_check_reports_each_spec(capsys: pytest.CaptureFixture[str], tmp_path: P
     assert "no backend named 'nope'" in err
     assert "broken.yaml" in err
     assert "no 'instructions'" in err
+
+
+def test_check_refuses_a_model_whose_provider_has_no_key(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert main(["check", SKEPTIC]) == 1
+    assert "skeptic: Set the `ANTHROPIC_API_KEY` environment variable" in capsys.readouterr().err
 
 
 def test_check_refuses_a_spec_the_backend_would_refuse(

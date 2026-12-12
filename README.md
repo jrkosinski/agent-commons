@@ -136,8 +136,10 @@ line added to the instructions saying so. The history always begins and ends on 
 Messages API refuses one that begins with the model's turn, and reads one that ends with it as a
 prefill. Tool calls the run made come back as the turn's actions. pydantic-ai's own complaints about
 a spec (an unknown model, a capability it can't build, a missing key) come back as `SpecError`, a
-missing provider package as `BackendUnavailable`, and `agent-commons check` asks the backend before
-saying a spec can run. `run` works inside a running event loop, on a thread of its own.
+missing provider package as `BackendUnavailable`. The backend's check builds the agent as `run`
+does, with the turn's tools, and doesn't run it, so all of these are found before a turn: a spec
+whose provider has no key set is refused there. `run` works inside a running event loop, on a thread
+of its own.
 
 `options.instrument: true` switches on pydantic-ai's OpenTelemetry spans, for every agent in the
 process. Importing the backend turns off pydantic-ai's update check and banner; a program that

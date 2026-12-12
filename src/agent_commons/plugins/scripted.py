@@ -35,6 +35,11 @@ class ScriptedBackend:
 
     name = NAME
 
+    def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
+        """Refuse a spec with no lines to say. Tools are ignored, as `run` ignores them."""
+        del tools
+        lines_of(spec)
+
     def run(
         self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]
     ) -> Turn:

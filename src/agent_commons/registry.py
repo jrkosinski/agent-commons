@@ -1,7 +1,8 @@
 """The backend registry: what runs an agent, found by entry point.
 
 A backend is any object with a `name` and a `run`, and optionally a `check(spec, tools)` that
-raises `SpecError` for a spec it would refuse with those tools granted, without running anything.
+raises what `run` would for a spec with those tools granted, without running anything: `SpecError`
+for the spec, `BackendUnavailable` for what's missing here.
 Packages register one under the entry point group `agent_commons.backends`, the name as the key and
 a class or factory taking no arguments as the value. `backends()` reads the group once per process.
 """

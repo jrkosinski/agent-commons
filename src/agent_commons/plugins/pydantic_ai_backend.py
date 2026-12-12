@@ -140,25 +140,34 @@ class PydanticAIBackend:
         self.model = model
         self.tools = tuple(tools)
 
+    def _agent(self, spec: AgentSpec, tools: Sequence[Capability]) -> Any:
+        """The pydantic-ai agent for the spec and the turn's tools, built but not run."""
+        pydantic_ai = _pydantic_ai()
+        data = spec_dict(spec, tools)
+        try:
+            return pydantic_ai.Agent.from_spec(data, model=self.model, tools=self.tools)
+        except (pydantic_ai.exceptions.UserError, ValueError) as error:
+            raise SpecError(f"{spec.name}: {error}") from error
+        except ImportError as error:
+            raise BackendUnavailable(f"{spec.name}: {error}") from error
+
     def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
-        """Refuse a spec, with the turn's tools, that `run` would refuse before pydantic-ai."""
-        spec_dict(spec, tools)
+        """Refuse a spec pydantic-ai won't build an agent from, with the turn's tools.
+
+        The agent is built as `run` builds it, and not run: no model is called and no server
+        connected to. A provider whose key isn't set is refused, as `run` would refuse it.
+        """
+        self._agent(spec, tools)
 
     def run(
         self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]
     ) -> Turn:
         """One turn: build the agent from the spec, run it on the history, read the result."""
         pydantic_ai = _pydantic_ai()
-        data = spec_dict(spec, tools)
         if spec.options.get("instrument"):
             pydantic_ai.Agent.instrument_all()
+        agent = self._agent(spec, tools)
         user_error = pydantic_ai.exceptions.UserError
-        try:
-            agent = pydantic_ai.Agent.from_spec(data, model=self.model, tools=self.tools)
-        except (user_error, ValueError) as error:
-            raise SpecError(f"{spec.name}: {error}") from error
-        except ImportError as error:
-            raise BackendUnavailable(f"{spec.name}: {error}") from error
         prior = history(spec.name, messages)
         try:
             result = run_to_completion(agent.run(None, message_history=prior))

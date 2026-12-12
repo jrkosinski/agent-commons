@@ -527,6 +527,8 @@ def test_a_binary_that_cannot_be_confined_is_refused(tmp_path: Path) -> None:
     record = tmp_path / "run.json"
     binary = fake_claude(tmp_path, flags=bare, record=record, result=result_event())
     with pytest.raises(BackendUnavailable, match=r"can't confine.*--restricted"):
+        ClaudeCodeBackend(binary=binary).check(spec_of())
+    with pytest.raises(BackendUnavailable, match=r"can't confine.*--restricted"):
         ClaudeCodeBackend(binary=binary).run(spec_of(), CONVERSATION, ())
     assert not record.exists()
 

@@ -25,14 +25,15 @@ its GitHub release notes.
   `options.instrument` for pydantic-ai's OpenTelemetry spans
 - pydantic-ai's remaining spec fields pass through in `AgentSpec.extra`
 - `BackendUnavailable`, for a backend whose dependency isn't installed; the command line reports it
-- `check_spec`, and an optional `check(spec)` on a backend, so `agent-commons check` refuses what
-  `run` would
+- `check_spec(spec, tools)`, and an optional `check(spec, tools)` on a backend, so a program, and
+  `agent-commons check`, can have a spec refused for what `run` would refuse with those tools
+  granted, before any turn. The scripted backend checks its lines; claude checks the spec, the
+  granted MCP servers and that Claude Code is there and can be confined; pydantic-ai builds the
+  agent, unrun, and says when pydantic-ai isn't installed; pod checks the spec and its server
 - `$schema`, the key pydantic-ai documents at the top of a spec file, is accepted
 
 ### Changed
 
-- A backend's `check` takes the tools granted for the turn, as `run` does, so a spec that passes
-  its check with them won't be refused for them at its turn; `check_spec` passes them on
 - A backend's work run on a worker thread, inside a caller's running event loop, takes the
   caller's trace with it, and no other context
 - The backends this package ships moved from `agent_commons.backends` to `agent_commons.plugins`,

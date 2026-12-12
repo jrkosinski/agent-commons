@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from importlib.metadata import EntryPoint
+from typing import Any
 
 import pytest
 
@@ -92,6 +93,12 @@ def test_scripted_needs_lines(options: dict[str, object]) -> None:
     spec = parse_spec({"name": "g", "backend": "scripted", "instructions": "x", "options": options})
     with pytest.raises(SpecError, match=r"needs 'options\.lines'"):
         ScriptedBackend().run(spec, [], ())
+    with pytest.raises(SpecError, match=r"needs 'options\.lines'"):
+        ScriptedBackend().check(spec)
+
+
+def test_scripted_check_passes_lines() -> None:
+    ScriptedBackend().check(scripted(["one"]))  # type: ignore[arg-type]
 
 
 class Checking:
@@ -112,6 +119,16 @@ class Checking:
         """Note the tools."""
         del spec
         self.checked.append(tuple(tools))
+
+
+def test_check_spec_passes_a_backend_with_no_check(
+    monkeypatch: pytest.MonkeyPatch, recording: Any
+) -> None:
+    import agent_commons.registry as module
+
+    monkeypatch.setattr(module, "backend", {"recording": recording}.__getitem__)
+    spec = parse_spec({"name": "a", "backend": "recording", "instructions": "x"})
+    assert module.check_spec(spec) is recording
 
 
 def test_check_spec_gives_the_check_the_turns_tools(monkeypatch: pytest.MonkeyPatch) -> None:
