@@ -10,6 +10,8 @@ from collections.abc import Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from opentelemetry import context as otel_context
+
 from ..spec import SpecError
 from ..turn import Message
 
@@ -29,14 +31,25 @@ def run_to_completion(work: Coroutine[Any, Any, Any]) -> Any:
     """Run a coroutine to the end on a loop of its own, which is closed afterwards.
 
     Here when this thread has no running loop; on a thread of its own when it has one (an async
-    service, a notebook, a server built on top), since a loop can't be started inside another.
+    service, a notebook, a server built on top), since a loop can't be started inside another. The
+    caller's trace goes with it either way. On a thread of its own the trace is all that goes: a
+    context variable can hold something tied to the caller's loop, such as a client or a session.
     """
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(work)
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(asyncio.run, work).result()
+        return pool.submit(_traced, otel_context.get_current(), work).result()
+
+
+def _traced(caller: otel_context.Context, work: Coroutine[Any, Any, Any]) -> Any:
+    """Run a coroutine to the end inside the caller's trace."""
+    token = otel_context.attach(caller)
+    try:
+        return asyncio.run(work)
+    finally:
+        otel_context.detach(token)
 
 
 def string_map(value: Any, what: str, where: str) -> dict[str, str]:

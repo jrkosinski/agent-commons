@@ -18,19 +18,27 @@ naming its speaker, and a request for the pod's next message. The answer is the 
 did to reach it (its sources, its model, its tokens) stays inside the pod, so the turn reports no
 actions and no usage. A server started over stdio lives for the turn; one over HTTP is only
 connected to.
+
+When the turn runs inside an OpenTelemetry span, the pod joins its trace: its server gets the
+span's trace id and span id as POD_TRACE_ID and POD_PARENT_SPAN, the variables context-pods reads,
+or, over HTTP, in the `x-pod-call` header a running pod server reads them from. The trace is the
+span's alone: a spec can't set it, and a pod started here doesn't inherit one from this process.
 """
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import os
 import shutil
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
+
+from opentelemetry import trace
 
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
@@ -43,6 +51,8 @@ DEFAULT_TIMEOUT = 900.0
 OPTIONS = frozenset({"pod", "url", "command", "env", "headers", "timeout"})
 MODEL_ENV = "POD_MODEL"  # what pod-server reads for the model its ask runs on
 NEEDS_EXTRA = f"the {NAME} backend needs the mcp package: pip install 'agentcommons[pod]'"
+CALL_HEADER = "x-pod-call"  # where a running pod server reads a call's own values, as JSON
+TRACE = ("POD_TRACE_ID", "POD_PARENT_SPAN")  # what context-pods reads a call's trace from
 
 QUESTION = """{instructions}
 
@@ -111,6 +121,7 @@ def settings_for(spec: AgentSpec) -> Settings:
                     f"{name}: options.{key} is for a pod started here, with options.pod"
                 )
         headers = string_map(options.get("headers", {}), "options.headers", name)
+        _check_call_header(headers, name)
         return Settings(float(timeout), url=url, headers=headers)
     if not isinstance(pod, str):
         raise SpecError(
@@ -125,6 +136,7 @@ def settings_for(spec: AgentSpec) -> Settings:
     if not isinstance(command, str):
         raise SpecError(f"{name}: options.command must be a string")
     env = string_map(options.get("env", {}), "options.env", name)
+    _no_trace(env, "options.env", name)
     if spec.model is not None:
         if MODEL_ENV in env:
             raise SpecError(
@@ -147,6 +159,51 @@ def question(spec: AgentSpec, messages: Sequence[Message]) -> str:
     return QUESTION.format(
         instructions=spec.instructions, name=spec.name, transcript=transcript(messages)
     )
+
+
+def current_trace() -> dict[str, str]:
+    """The current span's trace, as context-pods reads it; nothing when there's no span."""
+    span = trace.get_current_span().get_span_context()
+    if not span.is_valid:
+        return {}
+    return {
+        "POD_TRACE_ID": trace.format_trace_id(span.trace_id),
+        "POD_PARENT_SPAN": trace.format_span_id(span.span_id),
+    }
+
+
+def _no_trace(values: Mapping[str, Any], what: str, name: str) -> None:
+    """Refuse a trace the spec sets: it's the current span's."""
+    if set(values) & set(TRACE):
+        raise SpecError(
+            f"{name}: {what} can't set {' or '.join(TRACE)}; a pod joins the trace of the span "
+            "its turn runs in"
+        )
+
+
+def _call_header(headers: Mapping[str, str]) -> str:
+    """The spec's call header, whatever its case; an empty object when there's none."""
+    return next((v for k, v in headers.items() if k.lower() == CALL_HEADER), "{}")
+
+
+def _check_call_header(headers: Mapping[str, str], name: str) -> None:
+    """Check the spec's call header: a JSON object, with no trace in it."""
+    try:
+        values = json.loads(_call_header(headers))
+    except ValueError:
+        values = None
+    if not isinstance(values, dict):
+        raise SpecError(f"{name}: options.headers' {CALL_HEADER} must be a JSON object")
+    _no_trace(values, f"options.headers' {CALL_HEADER}", name)
+
+
+def _with_trace(headers: dict[str, str], carried: dict[str, str]) -> dict[str, str]:
+    """The headers, with the trace added to the call's header beside what the spec put there."""
+    if not carried:
+        return headers
+    out = {k: v for k, v in headers.items() if k.lower() != CALL_HEADER}
+    out[CALL_HEADER] = json.dumps({**json.loads(_call_header(headers)), **carried})
+    return out
 
 
 class _NotAPod(Exception):
@@ -183,8 +240,13 @@ async def _ask_in(session: Any, text: str) -> tuple[str, bool]:
     return said, bool(result.is_error)
 
 
-async def _ask(settings: Settings, text: str, errors: TextIO) -> tuple[str, bool]:
-    """Open a session with the pod and ask it. The deadline is the ask's, not the shutdown's."""
+async def _ask(
+    settings: Settings, text: str, errors: TextIO, carried: dict[str, str]
+) -> tuple[str, bool]:
+    """Open a session with the pod and ask it. The deadline is the ask's, not the shutdown's.
+
+    `carried` is the turn's trace, as `current_trace` gives it.
+    """
     from mcp import ClientSession
 
     if settings.url is None:
@@ -194,7 +256,11 @@ async def _ask(settings: Settings, text: str, errors: TextIO) -> tuple[str, bool
         params = StdioServerParameters(
             command=settings.command,
             args=[str(settings.folder)],
-            env={**os.environ, **settings.env},
+            env={
+                **{k: v for k, v in os.environ.items() if k not in TRACE},
+                **settings.env,
+                **carried,
+            },
         )
         async with (
             stdio_client(params, errlog=errors) as (read, write),
@@ -206,7 +272,8 @@ async def _ask(settings: Settings, text: str, errors: TextIO) -> tuple[str, bool
     from mcp.client.streamable_http import streamable_http_client
 
     client = httpx2.AsyncClient(
-        headers=settings.headers, timeout=httpx2.Timeout(30.0, read=settings.timeout + 30)
+        headers=_with_trace(settings.headers, carried),
+        timeout=httpx2.Timeout(30.0, read=settings.timeout + 30),
     )
     async with (
         client,
@@ -254,7 +321,9 @@ class PodBackend:
             _runnable(settings.command, spec.name)
         with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errors:
             try:
-                said, failed = run_to_completion(_ask(settings, question(spec, messages), errors))
+                said, failed = run_to_completion(
+                    _ask(settings, question(spec, messages), errors, current_trace())
+                )
             except ImportError as error:
                 raise BackendUnavailable(NEEDS_EXTRA) from error
             except Exception as error:

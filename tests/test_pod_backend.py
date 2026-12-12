@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
 from agent_commons import (
     BackendUnavailable,
@@ -25,6 +27,12 @@ from agent_commons import (
 )
 from agent_commons.plugins.pod import PodBackend, question
 from fake_pod import a_pod, fake_pod
+
+TRACE_ID = "ab" * 16
+SPAN_ID = "cd" * 8
+TURN = SpanContext(
+    trace_id=int(TRACE_ID, 16), span_id=int(SPAN_ID, 16), is_remote=False, trace_flags=TraceFlags(1)
+)
 
 CONVERSATION = [
     Message("host", "Begin."),
@@ -236,6 +244,16 @@ def test_it_runs_inside_a_running_loop(tmp_path: Path) -> None:
         ({"url": ""}, r"options\.url must be the pod server's URL"),
         ({"url": "http://x", "model": "haiku"}, r"keeps its own model"),
         (
+            {"pod": "shop", "env": {"POD_TRACE_ID": TRACE_ID}},
+            r"options\.env can't set POD_TRACE_ID or POD_PARENT_SPAN; a pod joins the trace",
+        ),
+        ({"url": "http://x", "headers": {"x-pod-call": "not json"}}, r"must be a JSON object"),
+        ({"url": "http://x", "headers": {"X-Pod-Call": '["a list"]'}}, r"must be a JSON object"),
+        (
+            {"url": "http://x", "headers": {"x-pod-call": json.dumps({"POD_PARENT_SPAN": "x"})}},
+            r"x-pod-call can't set POD_TRACE_ID or POD_PARENT_SPAN",
+        ),
+        (
             {"pod": "shop", "model": "haiku", "env": {"POD_MODEL": "opus"}},
             r"model and options\.env's POD_MODEL",
         ),
@@ -311,14 +329,22 @@ def test_a_pod_server_over_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
                 "instructions": "Answer from the figures.",
                 "options": {
                     "url": f"http://127.0.0.1:{port}/mcp",
-                    "headers": {"X-Pod-Token": "t"},
+                    "headers": {"X-Pod-Token": "t", "X-Pod-Call": '{"POD_HOPS": "1"}'},
                 },
             }
         )
         PodBackend().check(spec)
-        assert PodBackend().run(spec, CONVERSATION, ()).text == "A pod's answer."
+        with trace.use_span(NonRecordingSpan(TURN)):
+            assert PodBackend().run(spec, CONVERSATION, ()).text == "A pod's answer."
         assert opened == [{}]  # the library's default: the session is closed after the turn
-        assert json.loads(record.read_text(encoding="utf-8"))["folder"] == "shop"
+        asked = json.loads(record.read_text(encoding="utf-8"))
+        assert asked["folder"] == "shop"
+        assert asked["headers"]["x-pod-token"] == "t"  # as the server received them
+        assert json.loads(asked["headers"]["x-pod-call"]) == {
+            "POD_HOPS": "1",
+            "POD_TRACE_ID": TRACE_ID,
+            "POD_PARENT_SPAN": SPAN_ID,
+        }
     finally:
         server.terminate()
         server.wait(timeout=10)
@@ -380,3 +406,61 @@ def test_every_page_of_tools_is_read() -> None:
         return SimpleNamespace(name=name, input_schema=input_schema)
 
     assert asyncio.run(_ask_in(Session(), "Hello?")) == ("Hello?", False)
+
+
+def _a_stale_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A trace in this process's environment, as under a pod or from a shell that exported one."""
+    monkeypatch.setenv("POD_TRACE_ID", "ee" * 16)
+    monkeypatch.setenv("POD_PARENT_SPAN", "ff" * 8)
+
+
+def test_the_pod_joins_the_current_trace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _a_stale_trace(monkeypatch)
+    record = tmp_path / "asked.json"
+    fake_pod(tmp_path, record=record)
+    with trace.use_span(NonRecordingSpan(TURN)):
+        PodBackend().run(spec_in(tmp_path), CONVERSATION, ())
+    asked = json.loads(record.read_text(encoding="utf-8"))
+    assert (asked["trace"], asked["parent"]) == (TRACE_ID, SPAN_ID)
+
+
+def test_with_no_current_trace_the_pod_starts_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _a_stale_trace(monkeypatch)
+    _, record = asked(tmp_path)
+    assert (record["trace"], record["parent"]) == (None, None)
+    assert record["headers"] is None  # over stdio
+
+
+def test_the_trace_follows_a_turn_run_inside_a_running_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _a_stale_trace(monkeypatch)
+    record = tmp_path / "asked.json"
+    fake_pod(tmp_path, record=record)
+    spec = spec_in(tmp_path)
+
+    async def host() -> None:
+        with trace.use_span(NonRecordingSpan(TURN)):
+            PodBackend().run(spec, CONVERSATION, ())
+
+    asyncio.run(host())
+    asked = json.loads(record.read_text(encoding="utf-8"))
+    assert (asked["trace"], asked["parent"]) == (TRACE_ID, SPAN_ID)
+
+
+@pytest.mark.parametrize(
+    ("given", "kept"),
+    [({}, {}), ({"X-Pod-Call": '{"POD_HOPS": "2"}'}, {"POD_HOPS": "2"})],
+)
+def test_the_call_header_keeps_the_specs_values(
+    given: dict[str, str], kept: dict[str, str]
+) -> None:
+    from agent_commons.plugins.pod import _with_trace
+
+    carried = {"POD_TRACE_ID": TRACE_ID}
+    assert _with_trace({"a": "b"}, {}) == {"a": "b"}
+    headers = _with_trace({"a": "b", **given}, carried)
+    assert headers["a"] == "b"
+    assert json.loads(headers["x-pod-call"]) == {**kept, **carried}
