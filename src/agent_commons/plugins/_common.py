@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import html
+import os
 import re
 from collections.abc import Coroutine, Mapping, Sequence
 from pathlib import Path
@@ -14,6 +15,10 @@ from opentelemetry import context as otel_context
 
 from ..spec import SpecError
 from ..turn import Message
+
+ANSWER_TIMEOUT = 900.0  # seconds a pod has to answer: its ask runs a model of its own
+NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
 def tagged(message: Message) -> str:
@@ -66,3 +71,31 @@ def from_spec_folder(path: str, folder: Path | None) -> str:
     if folder is None or not path.startswith(("./", "../")):
         return path
     return str((folder / path).resolve())
+
+
+def plain_name(value: str, where: str) -> str:
+    """A name that goes into a tool's name, such as an MCP server's id, checked."""
+    if not NAME_PATTERN.fullmatch(value):
+        raise SpecError(
+            f"{where}: {value!r} may hold only letters, digits, '_' and '-', "
+            "the characters a tool's name may hold"
+        )
+    return value
+
+
+def expanded(value: str, where: str) -> str:
+    """A spec's value with each `${VAR}` and `${VAR:-default}` filled in from the environment.
+
+    A variable that's set fills its place, even when it's empty; one that isn't takes its default,
+    and with none the spec is refused, so a server isn't started without a key it was promised.
+    """
+
+    def fill(match: re.Match[str]) -> str:
+        name, default = match.group(1), match.group(2)
+        if name in os.environ:
+            return os.environ[name]
+        if default is None:
+            raise SpecError(f"{where}: ${{{name}}} isn't set, and has no default")
+        return default
+
+    return VARIABLE.sub(fill, value)

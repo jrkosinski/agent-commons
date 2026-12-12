@@ -24,9 +24,10 @@ settings files and the tools that run code out, `--tools` lists the only built-i
 are denied by name as well, and the permission mode approves nothing that isn't listed. The read
 tools need no approval inside the folder the agent runs in, so they're never approved beyond it.
 The only MCP servers are the spec's and the turn's, written to a file only the user can read, so
-their headers and environment stay off the command line. Each server's tools are approved by name,
-or the whole server when the spec lists none. Without `cwd` the agent runs in an empty folder made
-for the turn and removed after it.
+their headers and environment stay off the command line. An `env` value of `${VAR}`, or
+`${VAR:-default}`, is filled in from this process's environment first. Each server's tools are
+approved by name, or the whole server when the spec lists none. Without `cwd` the agent runs in an
+empty folder made for the turn and removed after it.
 
 The binary is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or
 inside the VS Code extension. Adapted from context-pods' `claude.py`.
@@ -49,7 +50,7 @@ from typing import Any
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Action, Message, Turn, Usage
-from ._common import from_spec_folder, string_map, transcript
+from ._common import expanded, from_spec_folder, plain_name, string_map, transcript
 
 NAME = "claude"
 BINARY_ENV = "AGENT_COMMONS_CLAUDE"
@@ -71,7 +72,6 @@ MCP_KEYS = frozenset(
     {"id", "url", "command", "args", "env", "headers", "authorization_token", "allowed_tools"}
     | {"description", "include_instructions", "defer_loading"}  # pydantic-ai's, with no effect here
 )
-NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 DEFAULT_TIMEOUT = 600.0
 
 CONVERSATION_NOTE = (
@@ -178,15 +178,6 @@ class Settings:
     cwd: Path | None
 
 
-def _plain_name(value: str, where: str) -> str:
-    if not NAME_PATTERN.fullmatch(value):
-        raise SpecError(
-            f"{where}: {value!r} may hold only letters, digits, '_' and '-', "
-            "the characters Claude Code keeps in a tool's name"
-        )
-    return value
-
-
 def _server(
     capability: Capability, name: str, folder: Path | None
 ) -> tuple[str, dict[str, Any], tuple[str, ...]]:
@@ -199,7 +190,7 @@ def _server(
     if not isinstance(server_id, str) or not server_id:
         raise SpecError(f"{name}: an MCP capability needs 'id', the server's name")
     where = f"{name}: MCP server {server_id!r}"
-    _plain_name(server_id, f"{name}: MCP server")
+    plain_name(server_id, f"{name}: MCP server")
     unknown = sorted(set(settings) - MCP_KEYS)
     if unknown:
         raise SpecError(f"{where}: the {NAME} backend doesn't take {', '.join(unknown)}")
@@ -231,7 +222,8 @@ def _server(
             "args": [from_spec_folder(a, folder) for a in args],
         }
         if "env" in settings:
-            server["env"] = string_map(settings["env"], "env", where)
+            env = string_map(settings["env"], "env", where)
+            server["env"] = {key: expanded(value, where) for key, value in env.items()}
     else:
         raise SpecError(f"{where}: 'url' and 'command' must be strings")
     if "allowed_tools" not in settings:
@@ -241,7 +233,7 @@ def _server(
         raise SpecError(
             f"{where}: 'allowed_tools' must be a list of tool names, leave it out for all"
         )
-    return server_id, server, tuple(f"mcp__{server_id}__{_plain_name(t, where)}" for t in listed)
+    return server_id, server, tuple(f"mcp__{server_id}__{plain_name(t, where)}" for t in listed)
 
 
 def settings_for(spec: AgentSpec, granted: Sequence[Capability]) -> Settings:

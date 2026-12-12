@@ -25,10 +25,6 @@ a change answers it.
 - **The first real model call hasn't happened.** The pydantic-ai backend is tested on pydantic-ai's
   `TestModel` and `FunctionModel`; a call to Anthropic needs `ANTHROPIC_API_KEY` in the environment
   and `agent-commons run examples/skeptic/agent.yaml "Is the earth round?" --as host`
-- **An MCP server over stdio in a spec.** pydantic-ai's `MCP` capability takes a `url`, and a
-  `local` field whose spec form is a string; whether that string runs a command such as
-  `pod-server <pod>` is untested. A context pod reached over stdio may need the `pod` backend, or a
-  custom capability type
 - **Message roles, settled for now.** The speaker on a `Message` was enough: the pydantic-ai backend
   tells the conversation from the agent's side (its turns as responses, the rest as named user
   messages) and says so in the instructions. A backend that needs a role hint hasn't appeared

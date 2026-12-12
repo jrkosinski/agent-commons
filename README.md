@@ -136,10 +136,23 @@ line added to the instructions saying so. The history always begins and ends on 
 Messages API refuses one that begins with the model's turn, and reads one that ends with it as a
 prefill. Tool calls the run made come back as the turn's actions. pydantic-ai's own complaints about
 a spec (an unknown model, a capability it can't build, a missing key) come back as `SpecError`, a
-missing provider package as `BackendUnavailable`. The backend's check builds the agent as `run`
-does, with the turn's tools, and doesn't run it, so all of these are found before a turn: a spec
-whose provider has no key set is refused there. `run` works inside a running event loop, on a thread
-of its own.
+missing provider package as `BackendUnavailable`.
+
+An MCP server with a `url` is pydantic-ai's own. One with a `command` is started over stdio for the
+run, in the form the claude backend takes (`id`, `command`, `args`, `env`, `allowed_tools`), since
+pydantic-ai's spec form takes only a URL. A command or argument beginning `./` or `../` is relative
+to the spec, and the server runs in the spec's folder. Its tools are named for it, as Claude Code
+and pydantic-ai's own config files name them: `records_ask` for the server `records`, so two pods
+can each offer `ask`. The server gets the environment mcp passes on as safe (the PATH, the home
+folder) and the spec's `env` on top, not this process's keys. A key it needs is named in `env` as
+`${POD_KEY}`, or `${POD_TIER:-small}` with a default, and filled in from this process's environment.
+So the same spec reaches a context pod's `pod-server` over stdio on either backend.
+
+The backend's check builds the agent as `run` does, with the turn's tools, and doesn't run it, so
+pydantic-ai's complaints come before a turn: a spec whose provider has no key set is refused there,
+as is an `env` value naming a variable that isn't set and has no default. The check doesn't start a
+server over stdio. One that won't start fails its turn with `TurnFailed`, as does a model that runs
+out of retries. `run` works inside a running event loop, on a thread of its own.
 
 `options.instrument: true` switches on pydantic-ai's OpenTelemetry spans, for every agent in the
 process. Importing the backend turns off pydantic-ai's update check and banner; a program that
@@ -166,7 +179,8 @@ listed. The read tools work inside the folder the agent runs in and nowhere else
 
 The only MCP servers are the spec's and the turn's, over HTTP (`url`, `headers`,
 `authorization_token`) or stdio (`command`, `args`, `env`), written to a file only the user can
-read. A stdio server's `command` or argument beginning `./` or `../` is relative to the spec. A
+read. A stdio server's `command` or argument beginning `./` or `../` is relative to the spec, and an
+`env` value of `${VAR}` or `${VAR:-default}` is filled in from this process's environment. A
 server's tools are allowed by name with `allowed_tools`, or all of them when it's left out. A
 capability granted for a turn that isn't an MCP server is ignored. `options.effort` and
 `options.timeout` pass through.
