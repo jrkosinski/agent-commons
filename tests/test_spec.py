@@ -48,6 +48,11 @@ def test_full_spec_is_read() -> None:
     assert spec.options["lines"] == ["one"]
 
 
+def test_schema_key_from_pydantic_ais_docs_is_accepted() -> None:
+    spec = parse_spec({**MINIMAL, "$schema": "./agent.schema.json"})
+    assert dict(spec.extra) == {"$schema": "./agent.schema.json"}
+
+
 def test_pydantic_ai_fields_pass_through_in_extra() -> None:
     spec = parse_spec({**MINIMAL, "model_settings": {"max_tokens": 1}, "retries": 2})
     assert dict(spec.extra) == {"model_settings": {"max_tokens": 1}, "retries": 2}

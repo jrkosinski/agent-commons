@@ -85,6 +85,8 @@ claude = "my_package.claude:ClaudeBackend"
 
 `agent-commons backends` lists what's installed, `backends()` returns them by name, and a spec
 naming one that isn't installed is refused with `UnknownBackend`, which names the ones that are. A
+backend may also have `check(spec)`, which refuses a spec it would refuse at `run` without running
+anything; `check_spec(spec)` asks it. A
 plugin that fails to import is skipped, and the rest still load.
 
 | Backend | Runs the agent as | Status |
@@ -101,9 +103,17 @@ plugin that fails to import is skipped, and the rest still load.
 The provider's key comes from its environment variable (`ANTHROPIC_API_KEY` for Anthropic), never
 from the spec. The conversation reaches the model as its own history: the agent's turns as the
 model's responses, every other speaker's as user messages that begin with the speaker's name, and a
-line added to the instructions saying so. Tool calls the run made come back as the turn's actions.
+line added to the instructions saying so. The history always begins and ends on the user side: the
+Messages API refuses one that begins with the model's turn, and reads one that ends with it as a
+prefill. Tool calls the run made come back as the turn's actions. pydantic-ai's own complaints about
+a spec (an unknown model, a capability it can't build, a missing key) come back as `SpecError`, a
+missing provider package as `BackendUnavailable`, and `agent-commons check` asks the backend before
+saying a spec can run. `run` works inside a running event loop, on a thread of its own.
+
 `options.instrument: true` switches on pydantic-ai's OpenTelemetry spans, for every agent in the
-process. The backend turns off pydantic-ai's update check and banner before importing it.
+process. Importing the backend turns off pydantic-ai's update check and banner; a program that
+imports pydantic-ai itself first sets `PYDANTIC_AI_NO_BANNER` and `PYDANTIC_AI_NO_VERSION_CHECK`
+itself.
 
 `PydanticAIBackend(model=..., tools=...)` takes a model and Python tools for every agent it builds,
 which a spec file can't express; tests use it with pydantic-ai's `FunctionModel`.

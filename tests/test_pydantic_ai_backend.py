@@ -29,6 +29,7 @@ from agent_commons import (
     parse_spec,
 )
 from agent_commons.backends.pydantic_ai_backend import (
+    AGAIN,
     CONVERSATION_NOTE,
     OPENING,
     PydanticAIBackend,
@@ -237,9 +238,131 @@ def test_missing_pydantic_ai_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -
         PydanticAIBackend().run(SKEPTIC, [], ())
 
 
-def test_the_backend_quiets_pydantic_ai(monkeypatch: pytest.MonkeyPatch) -> None:
+# The review of PR #1.
+
+
+def test_pydantic_ai_errors_become_spec_errors_with_the_agents_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    no_key = parse_spec({"name": "a", "model": "anthropic:claude-opus-5-5", "instructions": "x"})
+    with pytest.raises(SpecError, match=r"^a: .*ANTHROPIC_API_KEY"):
+        PydanticAIBackend().run(no_key, [], ())
+    unknown = parse_spec({"name": "b", "model": "gibberish", "instructions": "x"})
+    with pytest.raises(SpecError, match=r"^b: Unknown model: gibberish"):
+        PydanticAIBackend().run(unknown, [], ())
+    bad_capability = parse_spec(
+        {"name": "c", "model": "test", "instructions": "x", "capabilities": [{"MCP": {"id": "x"}}]}
+    )
+    with pytest.raises(SpecError, match=r"^c: .*'url'"):
+        PydanticAIBackend().run(bad_capability, [], ())
+
+
+def test_a_tools_own_value_error_is_not_mistaken_for_a_spec_error() -> None:
+    calls = 0
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages, info
+        nonlocal calls
+        calls += 1
+        return ModelResponse(parts=[ToolCallPart("boom", {}, tool_call_id="one")])
+
+    def boom() -> int:
+        """Fail."""
+        raise ValueError("the tool's own failure")
+
+    spec = parse_spec({"name": "t", "model": "test", "instructions": "x"})
+    backend_ = PydanticAIBackend(model=FunctionModel(model), tools=[Tool(boom)])
+    with pytest.raises(ValueError, match="the tool's own failure") as caught:
+        backend_.run(spec, [], ())
+    assert not isinstance(caught.value, SpecError)
+
+
+def test_a_missing_provider_package_is_backend_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_provider(*args: Any, **kwargs: Any) -> Any:
+        del args, kwargs
+        raise ImportError("Please install `anthropic` to use the Anthropic model")
+
+    monkeypatch.setattr(Agent, "from_spec", no_provider)
+    with pytest.raises(BackendUnavailable, match=r"^skeptic: .*install `anthropic`"):
+        PydanticAIBackend().run(SKEPTIC, [], ())
+
+
+def test_history_begins_on_the_user_side_when_the_agent_opened() -> None:
+    turns = history("skeptic", [Message("skeptic", "Hello."), Message("poet", "Hey.")])
+    assert [type(t).__name__ for t in turns] == ["ModelRequest", "ModelResponse", "ModelRequest"]
+    first = turns[0]
+    assert isinstance(first, ModelRequest)
+    assert isinstance(first.parts[0], UserPromptPart)
+    assert first.parts[0].content == OPENING
+
+
+def test_history_ends_on_the_user_side_when_the_agent_spoke_last() -> None:
+    turns = history("skeptic", [Message("host", "Begin."), Message("skeptic", "Source?")])
+    assert [type(t).__name__ for t in turns] == ["ModelRequest", "ModelResponse", "ModelRequest"]
+    last = turns[-1]
+    assert isinstance(last, ModelRequest)
+    assert isinstance(last.parts[0], UserPromptPart)
+    assert last.parts[0].content == AGAIN
+
+
+def test_the_model_never_sees_an_assistant_turn_first_or_last() -> None:
+    seen = Seen()
+    PydanticAIBackend(model=seen.model()).run(SKEPTIC, [Message("skeptic", "Hello.")], ())
+    assert isinstance(seen.messages[0], ModelRequest)
+    assert isinstance(seen.messages[-1], ModelRequest)
+    assert any(
+        isinstance(p, UserPromptPart) for p in seen.messages[-1].parts
+    )  # a real prompt, not instructions alone
+
+
+def test_run_works_inside_a_running_event_loop() -> None:
+    import asyncio
+
+    async def host() -> str:
+        return PydanticAIBackend(model=Seen("From a loop.").model()).run(SKEPTIC, [], ()).text
+
+    assert asyncio.run(host()) == "From a loop."
+
+
+def test_check_refuses_what_run_would() -> None:
+    backend_ = PydanticAIBackend()
+    backend_.check(SKEPTIC)  # a model, nothing to say
+    with pytest.raises(SpecError, match="needs 'model'"):
+        backend_.check(parse_spec({"name": "a", "instructions": "x"}))
+
+
+def test_the_quiet_defaults_are_set_when_the_backend_is_imported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib
+
+    import agent_commons.backends.pydantic_ai_backend as module
+
     monkeypatch.delenv("PYDANTIC_AI_NO_BANNER", raising=False)
     monkeypatch.delenv("PYDANTIC_AI_NO_VERSION_CHECK", raising=False)
-    PydanticAIBackend(model=Seen().model()).run(SKEPTIC, [], ())
+    importlib.reload(module)
     assert os.environ["PYDANTIC_AI_NO_BANNER"] == "1"
     assert os.environ["PYDANTIC_AI_NO_VERSION_CHECK"] == "1"
+
+
+@pytest.mark.parametrize(
+    ("raised", "expected", "message"),
+    [
+        ("user", SpecError, r"^skeptic: a provider setting is wrong"),
+        ("import", BackendUnavailable, r"^skeptic: install the provider"),
+    ],
+)
+def test_errors_during_the_run_are_mapped_too(
+    raised: str, expected: type[Exception], message: str
+) -> None:
+    from pydantic_ai.exceptions import UserError
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        del messages, info
+        if raised == "user":
+            raise UserError("a provider setting is wrong")
+        raise ImportError("install the provider")
+
+    with pytest.raises(expected, match=message):
+        PydanticAIBackend(model=FunctionModel(model)).run(SKEPTIC, [], ())

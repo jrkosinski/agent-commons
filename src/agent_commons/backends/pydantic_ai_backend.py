@@ -15,17 +15,26 @@ Anthropic), never from the spec.
 
 The conversation reaches the model as its own history: the agent's turns as the model's responses,
 every other speaker's as user messages that begin with the speaker's name, and a line added to the
-instructions that says so. Tool calls the run made come back as the turn's actions.
+instructions that says so. The history always begins and ends with a user message, since the
+Messages API refuses one that begins with the model's turn and reads one that ends with it as a
+prefill. Tool calls the run made come back as the turn's actions.
+
+pydantic-ai's own complaints about a spec (an unknown model, a capability it can't build, a missing
+key) come back as `SpecError`, and a missing provider package as `BackendUnavailable`, each with
+the agent's name in front. `run` works inside a running event loop too, on a thread of its own.
 
 Needs the extra: `pip install agentcommons[pydantic-ai]`. pydantic-ai checks for updates and prints
-a banner unless told not to; this backend tells it not to before importing it, since an agent
-runtime shouldn't call home.
+a banner unless told not to; importing this module tells it not to, since an agent runtime
+shouldn't call home. A program that imports pydantic-ai itself before this module sets
+`PYDANTIC_AI_NO_BANNER` and `PYDANTIC_AI_NO_VERSION_CHECK` itself.
 """
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import os
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..registry import BackendUnavailable
@@ -40,6 +49,8 @@ if TYPE_CHECKING:
 NAME = "pydantic-ai"
 
 ENV_DEFAULTS = {"PYDANTIC_AI_NO_BANNER": "1", "PYDANTIC_AI_NO_VERSION_CHECK": "1"}
+for _key, _value in ENV_DEFAULTS.items():
+    os.environ.setdefault(_key, _value)
 
 CONVERSATION_NOTE = (
     "You are {name}, one of several participants in a conversation. Each message from another "
@@ -47,19 +58,33 @@ CONVERSATION_NOTE = (
     "name in front."
 )
 OPENING = "The conversation hasn't started. You speak first."
+AGAIN = "It's your turn again."
 
 
 def _pydantic_ai() -> Any:
-    for key, value in ENV_DEFAULTS.items():
-        os.environ.setdefault(key, value)
     try:
         import pydantic_ai
+        import pydantic_ai.exceptions
         import pydantic_ai.messages
     except ImportError as error:
         raise BackendUnavailable(
             f"the {NAME} backend needs the extra: pip install 'agentcommons[{NAME}]'"
         ) from error
     return pydantic_ai
+
+
+def _run_to_completion(work: Coroutine[Any, Any, Any]) -> Any:
+    """Run a coroutine to the end on a loop of its own, which is closed afterwards.
+
+    Here when this thread has no running loop; on a thread of its own when it has one (an async
+    service, a notebook, a server built on top), since a loop can't be started inside another.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(work)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, work).result()
 
 
 def spec_dict(spec: AgentSpec, tools: Sequence[Capability]) -> dict[str, Any]:
@@ -91,8 +116,10 @@ def history(name: str, messages: Sequence[Message]) -> list[ModelMessage]:
             turns.append(
                 ModelRequest(parts=[UserPromptPart(f"{message.speaker}: {message.content}")])
             )
-    if not turns:
-        turns.append(ModelRequest(parts=[UserPromptPart(OPENING)]))
+    if not turns or isinstance(turns[0], ModelResponse):
+        turns.insert(0, ModelRequest(parts=[UserPromptPart(OPENING)]))
+    if isinstance(turns[-1], ModelResponse):
+        turns.append(ModelRequest(parts=[UserPromptPart(AGAIN)]))
     return turns
 
 
@@ -128,6 +155,10 @@ class PydanticAIBackend:
         self.model = model
         self.tools = tuple(tools)
 
+    def check(self, spec: AgentSpec) -> None:
+        """Refuse a spec `run` would refuse before it reached pydantic-ai."""
+        spec_dict(spec, ())
+
     def run(
         self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]
     ) -> Turn:
@@ -136,8 +167,20 @@ class PydanticAIBackend:
         data = spec_dict(spec, tools)
         if spec.options.get("instrument"):
             pydantic_ai.Agent.instrument_all()
-        agent = pydantic_ai.Agent.from_spec(data, model=self.model, tools=self.tools)
-        result = agent.run_sync(None, message_history=history(spec.name, messages))
+        user_error = pydantic_ai.exceptions.UserError
+        try:
+            agent = pydantic_ai.Agent.from_spec(data, model=self.model, tools=self.tools)
+        except (user_error, ValueError) as error:
+            raise SpecError(f"{spec.name}: {error}") from error
+        except ImportError as error:
+            raise BackendUnavailable(f"{spec.name}: {error}") from error
+        prior = history(spec.name, messages)
+        try:
+            result = _run_to_completion(agent.run(None, message_history=prior))
+        except user_error as error:
+            raise SpecError(f"{spec.name}: {error}") from error
+        except ImportError as error:
+            raise BackendUnavailable(f"{spec.name}: {error}") from error
         new = result.new_messages()
         responses = [m for m in new if isinstance(m, pydantic_ai.messages.ModelResponse)]
         model_name = responses[-1].model_name if responses else None

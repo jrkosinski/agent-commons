@@ -5,9 +5,9 @@ runs the agent and defaults to `pydantic-ai`, which is what a spec written for p
 `Agent.from_file` means. `capabilities` is a list of one-key mappings, each key the capability's
 kind (`MCP`, `Skills`) and its value that capability's settings. `options` holds whatever the
 backend itself needs; the spec doesn't look inside it. pydantic-ai's other fields (`model_settings`,
-`retries`, `end_strategy`, `tool_timeout`, `metadata` and the schemas) are kept in `extra`, unread,
-for the backend that understands them. An unknown top-level key is refused, since a misspelt one
-would otherwise be ignored in silence.
+`retries`, `end_strategy`, `tool_timeout`, `metadata`, `$schema` and the schemas) are kept in
+`extra`, unread, for the backend that understands them. An unknown top-level key is refused, since
+a misspelt one would otherwise be ignored in silence.
 """
 
 from __future__ import annotations
@@ -25,9 +25,11 @@ DEFAULT_BACKEND = "pydantic-ai"
 OWN_KEYS = frozenset(
     {"name", "backend", "model", "description", "instructions", "capabilities", "options"}
 )
-# The rest of pydantic-ai's AgentSpec, passed through to a backend that reads them.
+# The rest of pydantic-ai's AgentSpec, passed through to a backend that reads them. `$schema` is
+# how a spec file names its JSON schema; `json_schema_path` is the same field's Python name.
 PASSTHROUGH_KEYS = frozenset(
     {
+        "$schema",
         "json_schema_path",
         "deps_schema",
         "output_schema",

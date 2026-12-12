@@ -14,7 +14,14 @@ from __future__ import annotations
 from importlib.metadata import version
 
 from .agent import Agent, agent_from, load
-from .registry import Backend, BackendUnavailable, UnknownBackend, backend, backends
+from .registry import (
+    Backend,
+    BackendUnavailable,
+    UnknownBackend,
+    backend,
+    backends,
+    check_spec,
+)
 from .spec import AgentSpec, Capability, SpecError, parse_spec, read_spec
 from .turn import Action, Message, Turn, Usage
 
@@ -36,6 +43,7 @@ __all__ = [
     "agent_from",
     "backend",
     "backends",
+    "check_spec",
     "load",
     "parse_spec",
     "read_spec",

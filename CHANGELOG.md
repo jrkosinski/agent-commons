@@ -14,6 +14,9 @@ its GitHub release notes.
   `options.instrument` for pydantic-ai's OpenTelemetry spans
 - pydantic-ai's remaining spec fields pass through in `AgentSpec.extra`
 - `BackendUnavailable`, for a backend whose dependency isn't installed; the command line reports it
+- `check_spec`, and an optional `check(spec)` on a backend, so `agent-commons check` refuses what
+  `run` would
+- `$schema`, the key pydantic-ai documents at the top of a spec file, is accepted
 
 ## [0.0.1] - 2026-12-12
 

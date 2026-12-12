@@ -10,12 +10,15 @@ granted for the turn added to the spec's own.
 
 The conversation reaches the model as the model's own history: the agent's turns as responses,
 every other speaker's as user messages that begin with the speaker's name. A line added to the
-instructions says who the agent is and how to read the rest. An empty conversation becomes one user
-message asking the agent to open. Tool calls the run made come back as actions, each paired with
+instructions says who the agent is and how to read the rest. The history always begins and ends
+with a user message: a conversation the agent opened, or an empty one, starts with a message asking
+it to open, and one where it spoke last ends with a message saying it's its turn again. Tool calls the run made come back as actions, each paired with
 its return by call id.
 
-The backend sets pydantic-ai's no-banner and no-version-check variables before importing it, when
-they aren't set already.
+Importing the backend sets pydantic-ai's no-banner and no-version-check variables, when they
+aren't set already. pydantic-ai's complaints about a spec come back as `SpecError` with the agent's
+name; a tool's own `ValueError` is left alone, since the mapping wraps only building the agent. The
+agent runs on a loop of its own, on a thread when the caller is already running one.
 
 ## Why
 
@@ -24,6 +27,9 @@ they aren't set already.
 - A model's API has two sides, the model and the user; a conversation among several agents has
   many. Prefixing names on the user side is what a person reading a group chat sees, and the
   instructions tell the model the convention instead of hoping it infers it
+- The Messages API refuses a conversation that begins with the model's turn, and reads one that
+  ends with it as a prefill, which current Claude models refuse too. A conversation among agents
+  hits both: the agent that opens, and the agent alone in a moot
 - pydantic-ai checks PyPI for a new version daily and prints a banner. A library that runs other
   people's agents shouldn't call home or write to their terminal unasked
 

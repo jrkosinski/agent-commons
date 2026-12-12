@@ -27,6 +27,24 @@ def test_check_reports_each_spec(capsys: pytest.CaptureFixture[str], tmp_path: P
     assert "no 'instructions'" in err
 
 
+def test_check_refuses_a_spec_the_backend_would_refuse(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = tmp_path / "agent.yaml"
+    spec.write_text("name: a\ninstructions: x\n", encoding="utf-8")  # pydantic-ai, no model
+    assert main(["check", str(spec)]) == 1
+    assert "needs 'model'" in capsys.readouterr().err
+
+
+def test_run_reports_pydantic_ais_own_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = tmp_path / "agent.yaml"
+    spec.write_text("name: a\ninstructions: x\nmodel: gibberish\n", encoding="utf-8")
+    assert main(["run", str(spec), "hi"]) == 1
+    assert "a: Unknown model: gibberish" in capsys.readouterr().err
+
+
 def test_check_passes_when_every_spec_can_run(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["check", GREETER]) == 0
     assert "on " not in capsys.readouterr().out  # the greeter names no model
