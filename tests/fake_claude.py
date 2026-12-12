@@ -1,9 +1,9 @@
 """A stand-in `claude` binary for the claude backend's tests: a script, written into a folder.
 
 It answers `--version` and `--help` with the flags it's given. Otherwise it reads its prompt from
-standard input, records its arguments, folder and prompt as JSON when told where, waits when told
-to, prints the stream-json events it's given, then a result event, and exits with the code it's
-given. It makes no network call.
+standard input, records its arguments, folder, prompt and MCP config file as JSON when told where,
+waits when told to, prints the stream-json events it's given, then a result event, and exits with
+the code it's given. It makes no network call.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any
 FLAGS = (
     "--restricted --no-session-persistence --tools --strict-mcp-config --mcp-config --effort "
     "--setting-sources --model --system-prompt --append-system-prompt --allowedTools "
-    "--disallowedTools --output-format --verbose"
+    "--disallowedTools --output-format --verbose --permission-mode dontAsk"
 )
 
 SCRIPT = """#!{python}
@@ -26,9 +26,15 @@ if sys.argv[1:2] == ["--version"]:
 if sys.argv[1:2] == ["--help"]:
     print("Options: {flags}"); sys.exit()
 prompt = sys.stdin.read()
+args = sys.argv[1:]
+mcp = None
+if "--mcp-config" in args:
+    path = args[args.index("--mcp-config") + 1]
+    with open(path) as file:
+        mcp = {{"path": path, "mode": os.stat(path).st_mode & 0o777, "config": json.load(file)}}
 if {record!r}:
     with open({record!r}, "w") as file:
-        json.dump({{"argv": sys.argv[1:], "cwd": os.getcwd(), "prompt": prompt}}, file)
+        json.dump({{"argv": args, "cwd": os.getcwd(), "prompt": prompt, "mcp": mcp}}, file)
 time.sleep({delay!r})
 for event in json.loads({events!r}):
     print(json.dumps(event), flush=True)

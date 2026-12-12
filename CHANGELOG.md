@@ -22,6 +22,12 @@ its GitHub release notes.
   `run` would
 - `$schema`, the key pydantic-ai documents at the top of a spec file, is accepted
 
+### Changed
+
+- The backends this package ships moved from `agent_commons.backends` to `agent_commons.plugins`,
+  so the registry's `backends()` keeps its name once one of them is imported. The entry point group
+  is still `agent_commons.backends`
+
 ## [0.0.1] - 2026-12-12
 
 The first version, as the repo started.

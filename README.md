@@ -123,19 +123,26 @@ which a spec file can't express; tests use it with pydantic-ai's `FunctionModel`
 Runs `claude -p` on whatever Claude Code is logged in to. `model` is in Claude Code's terms
 (`haiku`, `sonnet`, `opus`, or a model id). The spec's instructions replace Claude Code's own system
 prompt, which is about writing software, with a line added that says who the agent is in the
-conversation; the conversation goes in on standard input as a transcript.
+conversation; the conversation goes in on standard input as a transcript, each message in a
+`<message from="speaker">` tag, so a message over several lines stays one message.
 
 What a turn can reach is set on the command line: `--restricted` (or project settings only, on an
-older binary) leaves the user's settings files and the tools that run code out, `options.tools`
-lists the only built-in tools (`Read`, `Grep`, `Glob`, `WebFetch`; none by default), the rest are
-denied by name too, and the only MCP servers are the spec's and the turn's, over HTTP (`url`) or
-stdio (`command`, `args`). An MCP server's tools are allowed by name, or the whole server when the
-spec lists none. Without `options.cwd` the agent runs in an empty folder made for the turn.
-`options.effort` and `options.timeout` pass through.
+older binary; one with neither is refused) leaves the user's settings files and the tools that run
+code out, `options.tools` lists the only built-in tools (`Read`, `Grep`, `Glob`, `WebFetch`; none by
+default), the rest are denied by name too, and the permission mode approves nothing that isn't
+listed. The read tools work inside the folder the agent runs in and nowhere else. Without
+`options.cwd` that folder is an empty one made for the turn.
+
+The only MCP servers are the spec's and the turn's, over HTTP (`url`, `headers`,
+`authorization_token`) or stdio (`command`, `args`, `env`), written to a file only the user can
+read. A stdio server's `command` or argument beginning `./` or `../` is relative to the spec. A
+server's tools are allowed by name with `allowed_tools`, or all of them when it's left out. A
+capability granted for a turn that isn't an MCP server is ignored. `options.effort` and
+`options.timeout` pass through.
 
 A run that ends in an error result, crashes or passes its timeout raises `TurnFailed`. The binary
 is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or in the VS Code
-extension.
+extension; one that isn't there raises `BackendUnavailable`.
 
 ## Command Line
 

@@ -28,7 +28,7 @@ from agent_commons import (
     backend,
     parse_spec,
 )
-from agent_commons.backends.pydantic_ai_backend import (
+from agent_commons.plugins.pydantic_ai_backend import (
     AGAIN,
     CONVERSATION_NOTE,
     OPENING,
@@ -337,7 +337,7 @@ def test_the_quiet_defaults_are_set_when_the_backend_is_imported(
 ) -> None:
     import importlib
 
-    import agent_commons.backends.pydantic_ai_backend as module
+    import agent_commons.plugins.pydantic_ai_backend as module
 
     monkeypatch.delenv("PYDANTIC_AI_NO_BANNER", raising=False)
     monkeypatch.delenv("PYDANTIC_AI_NO_VERSION_CHECK", raising=False)
