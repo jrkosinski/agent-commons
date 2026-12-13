@@ -31,3 +31,10 @@ class RecordingBackend:
 @pytest.fixture
 def recording() -> RecordingBackend:
     return RecordingBackend()
+
+
+@pytest.fixture(autouse=True)
+def _no_trace_in_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A trace the shell has, set aside: a Bash command Claude Code runs while tracing has one."""
+    for name in ("TRACEPARENT", "TRACESTATE", "BAGGAGE", "POD_TRACE_ID", "POD_PARENT_SPAN"):
+        monkeypatch.delenv(name, raising=False)

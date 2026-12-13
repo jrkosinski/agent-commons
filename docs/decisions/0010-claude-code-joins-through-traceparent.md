@@ -15,8 +15,10 @@ No backend passes on a trace from this process's environment. The claude and pod
 drop `TRACEPARENT`, `TRACESTATE`, `POD_TRACE_ID` and `POD_PARENT_SPAN` from what the child inherits,
 and set only the current span's. A spec can't set any of them where a child would read it.
 
-A program chooses the trace it starts in: `agent-commons run` takes `TRACEPARENT` and `TRACESTATE`
-from its environment as the parent of its turn.
+A program chooses the trace it starts in: `agent-commons run` takes `TRACEPARENT`, `TRACESTATE`
+and `BAGGAGE` from its environment as the parent of its turn, through the program's propagators,
+when the program has no span of its own. A span it has comes first (14 December, from the review
+of agent-entmoot PR #6, whose command had the same fault).
 
 ## Why
 

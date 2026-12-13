@@ -8,7 +8,7 @@ import sys
 from collections.abc import Sequence
 
 from opentelemetry import context as otel_context
-from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+from opentelemetry import propagate, trace
 
 from .agent import agent_from
 from .registry import BackendUnavailable, TurnFailed, UnknownBackend, backends, check_spec
@@ -67,13 +67,21 @@ def parser() -> argparse.ArgumentParser:
 
 
 def started_in() -> otel_context.Context:
-    """The trace this program was started inside, from TRACEPARENT and TRACESTATE when set.
+    """The context a turn runs in: the program's, or the trace its environment names.
 
-    A Bash command Claude Code runs while tracing is on has them, so a turn run from one goes under
-    that command's span. Unset, the turn's trace is its own.
+    A span the program already has is kept. Without one, TRACEPARENT, TRACESTATE and BAGGAGE are
+    read as the program's propagators read them: a Bash command Claude Code runs while its tracing
+    is on has them, and a turn run from one goes under that command's span.
     """
-    carrier = {k.lower(): os.environ[k] for k in ("TRACEPARENT", "TRACESTATE") if k in os.environ}
-    return TraceContextTextMapPropagator().extract(carrier)
+    current = otel_context.get_current()
+    carrier = {
+        k.lower(): os.environ[k]
+        for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE")
+        if k in os.environ
+    }
+    if not carrier or trace.get_current_span(current).get_span_context().is_valid:
+        return current
+    return propagate.extract(carrier, context=current)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
