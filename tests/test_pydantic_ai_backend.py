@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -507,6 +508,52 @@ def test_a_stdio_server_that_isnt_a_program_is_refused(tmp_path: Path, command: 
     with pytest.raises(BackendUnavailable, match=refusal):
         PydanticAIBackend().check(spec)
     with pytest.raises(BackendUnavailable, match=refusal):
+        PydanticAIBackend().run(spec, CONVERSATION, ())
+
+
+def test_a_stdio_command_is_found_where_the_server_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    fake_pod(programs, name="their-pod")  # on none of this process's PATH
+    (tmp_path / "bin").mkdir()
+    fake_pod(tmp_path / "bin", name="pod-server")
+    monkeypatch.setenv("POD_HOME", str(programs))
+    servers: list[dict[str, Any]] = [
+        {"command": "their-pod", "env": {"PATH": f"{programs}{os.pathsep}{os.environ['PATH']}"}},
+        {"command": "bin/pod-server"},  # in the spec's folder, where the server starts
+        {"command": "${POD_HOME}/their-pod"},
+    ]
+    for server in servers:
+        spec = _stdio_agent(tmp_path, server)
+        PydanticAIBackend().check(spec)
+        assert PydanticAIBackend().run(spec, CONVERSATION, ()).actions
+
+
+def test_a_relative_command_isnt_looked_for_beside_the_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "here" / "bin").mkdir(parents=True)
+    fake_pod(tmp_path / "here" / "bin", name="pod-server")
+    monkeypatch.chdir(tmp_path / "here")
+    spec = _stdio_agent(tmp_path, {"command": "bin/pod-server"})  # the spec's folder has none
+    with pytest.raises(BackendUnavailable, match=r"can't run bin/pod-server"):
+        PydanticAIBackend().check(spec)
+
+
+def test_the_specs_own_errors_come_before_a_missing_program(tmp_path: Path) -> None:
+    spec = _stdio_agent(tmp_path, {"command": "no-such-program-here"})
+    with pytest.raises(SpecError, match=r"^archivist: Unknown model: gibberish"):
+        PydanticAIBackend().check(replace(spec, model="gibberish"))
+
+
+def test_a_stdio_server_that_fails_to_spawn_fails_the_turn(tmp_path: Path) -> None:
+    server = tmp_path / "pod-server"
+    server.write_text("#!/no/such/interpreter\n", encoding="utf-8")
+    server.chmod(0o755)
+    spec = _stdio_agent(tmp_path, {"command": "./pod-server"})
+    with pytest.raises(TurnFailed, match=r"MCP server 'records' didn't start: .*No such file"):
         PydanticAIBackend().run(spec, CONVERSATION, ())
 
 

@@ -82,6 +82,27 @@ def runnable(command: str, who: str) -> str:
     return command
 
 
+def server_runnable(command: str, who: str, cwd: Path | None, env: Mapping[str, str]) -> None:
+    """Refuse a stdio server's command that won't be found where the server starts.
+
+    A command with a folder in it is read from the folder the server starts in, `cwd`; with none, it
+    starts in a folder of its own, where nothing relative is found. A bare name is looked up on the
+    server's PATH: the PATH in its own `env`, else this process's.
+    """
+    if os.sep not in command:
+        found = shutil.which(command, path=env.get("PATH", os.environ.get("PATH"))) is not None
+    elif Path(command).is_absolute():
+        found = _executable(Path(command))
+    else:
+        found = cwd is not None and _executable(cwd / command)
+    if not found:
+        raise BackendUnavailable(f"{who}: can't run {command}: it isn't a program here")
+
+
+def _executable(path: Path) -> bool:
+    return path.is_file() and os.access(path, os.X_OK)
+
+
 def plain_name(value: str, where: str) -> str:
     """A name that goes into a tool's name, such as an MCP server's id, checked."""
     if not NAME_PATTERN.fullmatch(value):

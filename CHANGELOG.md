@@ -13,12 +13,12 @@ its GitHub release notes.
   backend takes, which pydantic-ai's spec form can't express; a server with a `url` is still
   pydantic-ai's own. Its tools are named for it (`records_ask`), it runs in the spec's folder, and
   one that won't start fails the turn
-- An MCP server's `env` values can name this process's variables, as `${VAR}` or
-  `${VAR:-default}`, on the claude and pydantic-ai backends
+- A stdio MCP server's `command`, `args` and `env` can name this process's variables, as `${VAR}`
+  or `${VAR:-default}`, on the claude and pydantic-ai backends
 - A pydantic-ai run whose model runs out of retries raises `TurnFailed`
-- The claude and pydantic-ai backends refuse an MCP server over stdio whose command isn't a program
-  here, at the check and the run, with `BackendUnavailable`, as the pod backend refuses a
-  `pod-server` that isn't there
+- The claude and pydantic-ai backends refuse an MCP server over stdio whose command won't be found
+  where the server starts, on its own PATH or from its folder, at the check and the run, with
+  `BackendUnavailable`, as the pod backend refuses a `pod-server` that isn't there
 - A pod's turn joins the current OpenTelemetry span: the pod's server gets its trace and span ids
   as context-pods reads them, over stdio or HTTP. A spec that sets the trace itself is refused, as
   is an `x-pod-call` header that isn't a JSON object

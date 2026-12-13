@@ -236,6 +236,46 @@ def test_a_stdio_server_that_isnt_a_program_is_refused(tmp_path: Path) -> None:
     assert not record.exists()  # Claude Code never started
 
 
+def _program(folder: Path, name: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text("#!/bin/sh\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _granting(server: dict[str, Any]) -> Any:
+    return parse_spec(
+        {"name": "p", "instructions": "p", "capabilities": [{"MCP": {"id": "shop", **server}}]}
+    ).capabilities
+
+
+def test_a_stdio_command_is_found_where_claude_code_starts_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend_ = ClaudeCodeBackend(binary=fake_claude(tmp_path))
+    programs = _program(tmp_path / "programs", "their-pod").parent
+    on_its_path = {"command": "their-pod", "env": {"PATH": f"{programs}{os.pathsep}/usr/bin"}}
+    backend_.check(spec_of(), _granting(on_its_path))
+    monkeypatch.setenv("POD_HOME", str(programs))
+    named = _granting({"command": "${POD_HOME}/their-pod"})
+    backend_.check(spec_of(), named)
+    assert settings_for(spec_of(), named).servers["shop"]["command"] == f"{programs}/their-pod"
+    work = _program(tmp_path / "work" / "bin", "serve").parents[1]
+    backend_.check(spec_of(options={"cwd": str(work)}), _granting({"command": "bin/serve"}))
+
+
+def test_a_relative_command_isnt_looked_for_beside_the_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _program(tmp_path, "serve")
+    monkeypatch.chdir(tmp_path)  # here, but Claude Code starts its servers in a folder of its own
+    with pytest.raises(BackendUnavailable, match=r"can't run \./serve: it isn't a program here"):
+        ClaudeCodeBackend(binary=fake_claude(tmp_path)).check(
+            spec_of(), _granting({"command": "./serve"})
+        )
+
+
 def test_tool_calls_become_actions(tmp_path: Path) -> None:
     events = [
         {

@@ -14,7 +14,8 @@ beginning ./ or ../ is relative to the spec's folder, and the server runs in tha
 are named for it (`records_ask` for the server `records`), so two pods can each offer `ask`. The
 server gets the environment mcp thinks safe to pass on (the PATH, the home folder) and the spec's
 `env` on top, not this process's secrets. An `env` value names one it needs as `${POD_KEY}`, or
-`${POD_TIER:-small}` with a default, filled in from this process's environment.
+`${POD_TIER:-small}` with a default, filled in from this process's environment; `command` and
+`args` can name variables too.
 
     capabilities:
       - MCP: {id: records, command: pod-server, args: [../pods/records], env: {POD_MODEL: haiku}}
@@ -33,9 +34,10 @@ prefill. Tool calls the run made come back as the turn's actions.
 
 pydantic-ai's own complaints about a spec (an unknown model, a capability it can't build, a missing
 key) come back as `SpecError`, and a missing provider package as `BackendUnavailable`, each with
-the agent's name in front, as is a server over stdio whose command isn't a program here. A run that
-fails (a server that won't start, a model out of retries) raises `TurnFailed`. `run` works inside a
-running event loop too, on a thread of its own.
+the agent's name in front. A server over stdio whose command won't be found where it starts is
+refused with `BackendUnavailable` too, at the check and the run. A run that fails (a server that
+won't start, a model out of retries) raises `TurnFailed`. `run` works inside a running event loop
+too, on a thread of its own.
 
 Needs the extra: `pip install agentcommons[pydantic-ai]`. pydantic-ai checks for updates and prints
 a banner unless told not to; importing this module tells it not to, since an agent runtime
@@ -49,6 +51,7 @@ import os
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..registry import BackendUnavailable, TurnFailed
@@ -60,7 +63,7 @@ from ._common import (
     from_spec_folder,
     plain_name,
     run_to_completion,
-    runnable,
+    server_runnable,
     string_map,
 )
 
@@ -152,8 +155,8 @@ def _stdio_server(capability: Capability, name: str, spec: AgentSpec) -> StdioSe
         raise SpecError(f"{where}: 'include_instructions' must be true or false")
     return StdioServer(
         server_id,
-        from_spec_folder(command, spec.folder),
-        tuple(from_spec_folder(a, spec.folder) for a in args),
+        from_spec_folder(expanded(command, where), spec.folder),
+        tuple(from_spec_folder(expanded(a, where), spec.folder) for a in args),
         tuple((key, expanded(value, where)) for key, value in env.items()),
         None if allowed is None else tuple(allowed),
         include,
@@ -297,8 +300,6 @@ class PydanticAIBackend:
         pydantic_ai = _pydantic_ai()
         data = spec_dict(spec, tools)
         started = [(s, _toolset(s, spec.name)) for s in stdio_servers(spec, tools)]
-        for server, _ in started:
-            runnable(server.command, f"{spec.name}: MCP server {server.id!r}")
         try:
             agent = pydantic_ai.Agent.from_spec(
                 data, model=self.model, tools=self.tools, toolsets=[t for _, t in started]
@@ -307,6 +308,10 @@ class PydanticAIBackend:
             raise SpecError(f"{spec.name}: {error}") from error
         except ImportError as error:
             raise BackendUnavailable(f"{spec.name}: {error}") from error
+        for server, _ in started:  # where it starts: the spec's folder, else this process's
+            folder = Path.cwd() if server.cwd is None else Path(server.cwd)
+            who = f"{spec.name}: MCP server {server.id!r}"
+            server_runnable(server.command, who, folder, dict(server.env))
         return agent, started
 
     def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
