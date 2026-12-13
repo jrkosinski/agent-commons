@@ -189,9 +189,11 @@ Claude Code would go on without it. A capability granted for a turn that isn't a
 ignored. `options.effort` and `options.timeout` pass through.
 
 A turn run inside an OpenTelemetry span gives Claude Code the span as `TRACEPARENT` and
-`TRACESTATE`, which `claude -p` reads the parent of its own spans from. With Claude Code's
-telemetry on, its spans go under the turn's and its events name the turn's trace, sampled or not.
-A trace already in this process's environment isn't passed on, to Claude Code or to a pod.
+`TRACESTATE`, which `claude -p` reads the parent of its own spans from, and gives each stdio server
+the span as a pod reads it (`POD_TRACE_ID` and `POD_PARENT_SPAN`). With Claude Code's telemetry on,
+its events name the turn's trace. Its spans go under the turn's when the turn's span is sampled;
+when it isn't, Claude Code records none. A trace in this process's environment isn't passed on,
+and a spec can't set one.
 
 A run that ends in an error result, crashes or passes its timeout raises `TurnFailed`. The binary
 is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or in the VS Code
@@ -204,6 +206,9 @@ agent-commons check agents/*/agent.yaml      # each spec: its name and backend, 
 agent-commons backends                        # the installed backends
 agent-commons run examples/greeter/agent.yaml "welcome" --as host
 ```
+
+Started with `TRACEPARENT` set (Claude Code sets it on the Bash commands it runs while its tracing
+is on), `run` takes its turn inside that trace.
 
 ## Development
 

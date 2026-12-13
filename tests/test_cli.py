@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from agent_commons.cli import main
+from fake_claude import fake_claude, result_event
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 GREETER = str(EXAMPLES / "greeter" / "agent.yaml")
@@ -87,3 +89,17 @@ def test_run_reports_a_backend_that_cannot_run(
     spec.write_text("name: a\ninstructions: x\n", encoding="utf-8")  # pydantic-ai, no model
     assert main(["run", str(spec), "hi"]) == 1
     assert "needs 'model'" in capsys.readouterr().err
+
+
+def test_run_starts_inside_the_trace_its_environment_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "run.json"
+    binary = fake_claude(tmp_path, result=result_event(), record=record, watch=("TRACEPARENT",))
+    monkeypatch.setenv("AGENT_COMMONS_CLAUDE", binary)
+    parent = f"00-{'ab' * 16}-{'cd' * 8}-01"
+    monkeypatch.setenv("TRACEPARENT", parent)
+    spec = tmp_path / "agent.yaml"
+    spec.write_text("name: a\nbackend: claude\ninstructions: x\n", encoding="utf-8")
+    assert main(["run", str(spec), "hi"]) == 0
+    assert json.loads(record.read_text(encoding="utf-8"))["watched"] == {"TRACEPARENT": parent}

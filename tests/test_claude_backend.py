@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -798,3 +799,53 @@ def test_the_rest_of_the_environment_goes_through(
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "PATH": os.environ["PATH"],
     }
+
+
+@pytest.mark.parametrize("variable", TRACE_VARIABLES)
+def test_a_stdio_servers_env_cant_set_the_trace(variable: str) -> None:
+    spec = spec_of(capabilities=[{"MCP": {"command": "s", "id": "shop", "env": {variable: "x"}}}])
+    with pytest.raises(
+        SpecError,
+        match=rf"^skeptic: MCP server 'shop': env can't set {variable}; the trace is the span",
+    ):
+        settings_for(spec, ())
+
+
+def test_a_stdio_server_joins_the_current_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _a_stale_trace(monkeypatch)
+    programs = _program(tmp_path / "programs", "pod-server").parent
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    servers = [
+        {"MCP": {"command": "pod-server", "id": "shop", "env": {"POD_MODEL": "haiku"}}},
+        {"MCP": {"url": "https://mcp.example/mcp", "id": "wiki"}},
+    ]
+    with trace.use_span(turn_span()):
+        _, run = run_recorded(tmp_path, spec_of(capabilities=servers))
+    config = run["mcp"]["config"]["mcpServers"]
+    assert config["shop"]["env"] == {
+        "POD_MODEL": "haiku",
+        "POD_TRACE_ID": TRACE_ID,
+        "POD_PARENT_SPAN": SPAN_ID,
+    }
+    assert "env" not in config["wiki"]
+    _, run = run_recorded(tmp_path, spec_of(capabilities=servers))
+    assert run["mcp"]["config"]["mcpServers"]["shop"]["env"] == {"POD_MODEL": "haiku"}
+
+
+def test_the_probes_get_no_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    _a_stale_trace(monkeypatch)
+    started: list[dict[str, str]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        started.append(kwargs["env"])
+        raise OSError(f"{argv[0]} isn't here")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    claude_code.cli_version.cache_clear()
+    claude_code.cli_help.cache_clear()
+    assert claude_code.cli_version("claude") == ()
+    assert claude_code.cli_help("claude") == ""
+    assert len(started) == 2
+    assert not any(set(env) & set(TRACE_VARIABLES) for env in started)

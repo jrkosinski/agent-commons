@@ -20,7 +20,9 @@ its GitHub release notes.
   where the server starts, on its own PATH or from its folder, at the check and the run, with
   `BackendUnavailable`, as the pod backend refuses a `pod-server` that isn't there
 - A claude turn joins the current OpenTelemetry span: Claude Code gets it as `TRACEPARENT` and
-  `TRACESTATE`, which `claude -p` reads the parent of its own spans from
+  `TRACESTATE`, which `claude -p` reads the parent of its own spans from, and its stdio servers get
+  it as a pod reads it
+- `agent-commons run` takes its turn inside the trace `TRACEPARENT` and `TRACESTATE` name, when set
 - A pod's turn joins the current OpenTelemetry span: the pod's server gets its trace and span ids
   as context-pods reads them, over stdio or HTTP. A spec that sets the trace itself is refused, as
   is an `x-pod-call` header that isn't a JSON object
@@ -49,6 +51,8 @@ its GitHub release notes.
 - The claude and pod backends pass no trace on from this process's environment (`TRACEPARENT`,
   `TRACESTATE`, `POD_TRACE_ID`, `POD_PARENT_SPAN`): one there was left by a shell, or by whatever
   this program runs under, and isn't the turn's. Claude Code used to get them all
+- A spec can't set those four in a stdio server's `env` on the claude and pydantic-ai backends, or a
+  W3C trace in the pod backend's `options.env` or `x-pod-call` header, as it couldn't set a pod's
 - A backend's work run on a worker thread, inside a caller's running event loop, takes the
   caller's trace with it, and no other context
 - The backends this package ships moved from `agent_commons.backends` to `agent_commons.plugins`,

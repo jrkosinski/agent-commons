@@ -245,13 +245,21 @@ def test_it_runs_inside_a_running_loop(tmp_path: Path) -> None:
         ({"url": "http://x", "model": "haiku"}, r"keeps its own model"),
         (
             {"pod": "shop", "env": {"POD_TRACE_ID": TRACE_ID}},
-            r"options\.env can't set POD_TRACE_ID or POD_PARENT_SPAN; a pod joins the trace",
+            r"options\.env can't set POD_TRACE_ID; the trace is the span the turn runs in",
+        ),
+        (
+            {"pod": "shop", "env": {"TRACEPARENT": f"00-{TRACE_ID}-{SPAN_ID}-01"}},
+            r"options\.env can't set TRACEPARENT; the trace is the span the turn runs in",
         ),
         ({"url": "http://x", "headers": {"x-pod-call": "not json"}}, r"must be a JSON object"),
         ({"url": "http://x", "headers": {"X-Pod-Call": '["a list"]'}}, r"must be a JSON object"),
         (
             {"url": "http://x", "headers": {"x-pod-call": json.dumps({"POD_PARENT_SPAN": "x"})}},
-            r"x-pod-call can't set POD_TRACE_ID or POD_PARENT_SPAN",
+            r"x-pod-call can't set POD_PARENT_SPAN",
+        ),
+        (
+            {"url": "http://x", "headers": {"x-pod-call": json.dumps({"TRACESTATE": "a=b"})}},
+            r"x-pod-call can't set TRACESTATE",
         ),
         (
             {"pod": "shop", "model": "haiku", "env": {"POD_MODEL": "opus"}},

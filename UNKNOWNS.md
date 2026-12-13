@@ -40,7 +40,8 @@ a change answers it.
 
 ## 2026-12-13
 
-- **A pod under Claude Code, untested.** A pod granted to a claude participant is started by Claude
-  Code, whose docs give a `TRACEPARENT` to the Bash commands and hooks it runs and say nothing of
-  its stdio MCP servers. A pod's server reads its trace from `POD_TRACE_ID` and `POD_PARENT_SPAN`,
-  which nothing sets there. Whether its telemetry joins the moot's trace hasn't been run
+- **A pod under Claude Code goes under the turn.** A pod granted to a claude participant gets the
+  turn's span in its `env`, as a pod reads it, beside Claude Code's spans rather than under the tool
+  call that asked it: that span is Claude Code's, and its docs give one to the Bash commands and
+  hooks it runs, not to its stdio servers. A pod would need to read Claude Code's W3C variables, and
+  Claude Code to give its servers its own span

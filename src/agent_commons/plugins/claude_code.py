@@ -32,8 +32,9 @@ would go on without it. Without `cwd` the agent runs in an empty folder made for
 removed after it.
 
 When the turn runs inside an OpenTelemetry span, Claude Code gets the span as TRACEPARENT and
-TRACESTATE, which `claude -p` reads the parent of its own spans from. The trace is the span's alone:
-one in this process's environment isn't passed on.
+TRACESTATE, which `claude -p` reads the parent of its own spans from, and each stdio server gets it
+as POD_TRACE_ID and POD_PARENT_SPAN, as a pod reads it. The trace is the span's alone: one in this
+process's environment isn't passed on, and a server's `env` can't set one.
 
 The binary is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or
 inside the VS Code extension. Adapted from context-pods' `claude.py`.
@@ -62,7 +63,9 @@ from ._common import (
     environment_without_trace,
     expanded,
     from_spec_folder,
+    no_trace,
     plain_name,
+    pod_trace,
     runnable,
     server_runnable,
     string_map,
@@ -111,7 +114,12 @@ OPENING = (
 def _cli_output(binary: str, flag: str) -> str:
     try:
         return subprocess.run(
-            [binary, flag], capture_output=True, text=True, timeout=30, check=False
+            [binary, flag],
+            capture_output=True,
+            text=True,
+            env=environment_without_trace(),
+            timeout=30,
+            check=False,
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -240,6 +248,7 @@ def _server(
         }
         if "env" in settings:
             env = string_map(settings["env"], "env", where)
+            no_trace(env, "env", where)
             server["env"] = {key: expanded(value, where) for key, value in env.items()}
     else:
         raise SpecError(f"{where}: 'url' and 'command' must be strings")
@@ -341,10 +350,21 @@ def command(binary: str, spec: AgentSpec, granted: Sequence[Capability], config:
 
 
 def write_config(settings: Settings, folder: Path) -> Path:
-    """Write the turn's MCP servers to a file in `folder` that only the user can read."""
+    """Write the turn's MCP servers to a file in `folder` that only the user can read.
+
+    A server over stdio gets the current span's trace as context-pods reads it, so a pod's
+    telemetry names the turn as its parent.
+    """
+    carried = pod_trace()
+    servers = {
+        server_id: {**server, "env": {**server.get("env", {}), **carried}}
+        if server["type"] == "stdio" and carried
+        else server
+        for server_id, server in settings.servers.items()
+    }
     path = folder / "mcp.json"
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
-        json.dump({"mcpServers": settings.servers}, file)
+        json.dump({"mcpServers": servers}, file)
     return path
 
 
