@@ -434,6 +434,17 @@ def test_the_pod_joins_the_current_trace(tmp_path: Path, monkeypatch: pytest.Mon
     assert (asked["trace"], asked["parent"]) == (TRACE_ID, SPAN_ID)
 
 
+def test_a_w3c_trace_in_this_processs_environment_doesnt_reach_the_pod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRACEPARENT", f"00-{'ee' * 16}-{'ff' * 8}-01")
+    monkeypatch.setenv("TRACESTATE", "stale=yes")
+    with trace.use_span(NonRecordingSpan(TURN)):
+        _, record = asked(tmp_path, watch=("TRACEPARENT", "TRACESTATE"))
+    assert record["watched"] == {"TRACEPARENT": None, "TRACESTATE": None}
+    assert (record["trace"], record["parent"]) == (TRACE_ID, SPAN_ID)
+
+
 def test_with_no_current_trace_the_pod_starts_its_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

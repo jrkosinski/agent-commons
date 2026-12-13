@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from opentelemetry import trace
+from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, TraceState
 
 from agent_commons import (
     Action,
@@ -42,6 +44,24 @@ CONVERSATION = [
     Message("skeptic", "Source?"),
     Message("poet", "The dew."),
 ]
+
+
+TRACE_ID = "ab" * 16
+SPAN_ID = "cd" * 8
+TRACE_VARIABLES = ("TRACEPARENT", "TRACESTATE", "POD_TRACE_ID", "POD_PARENT_SPAN")
+
+
+def turn_span(sampled: bool = True, state: TraceState | None = None) -> NonRecordingSpan:
+    """A turn's span, as a caller holding the conversation would open it."""
+    return NonRecordingSpan(
+        SpanContext(
+            trace_id=int(TRACE_ID, 16),
+            span_id=int(SPAN_ID, 16),
+            is_remote=False,
+            trace_flags=TraceFlags(TraceFlags.SAMPLED if sampled else TraceFlags.DEFAULT),
+            trace_state=state,
+        )
+    )
 
 
 def spec_of(**fields: Any) -> Any:
@@ -726,3 +746,55 @@ def test_null_fields_in_the_result_read_as_empty(tmp_path: Path) -> None:
     turn, _ = run_recorded(tmp_path, spec_of(), result=event)
     assert turn.text == ""
     assert turn.usage == Usage(input_tokens=0, output_tokens=3)
+
+
+def _a_stale_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A trace in this process's environment, left by a shell, a Bash tool or a pod."""
+    monkeypatch.setenv("TRACEPARENT", f"00-{'ee' * 16}-{'ff' * 8}-01")
+    monkeypatch.setenv("TRACESTATE", "stale=yes")
+    monkeypatch.setenv("POD_TRACE_ID", "ee" * 16)
+    monkeypatch.setenv("POD_PARENT_SPAN", "ff" * 8)
+
+
+def test_claude_code_joins_the_current_trace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _a_stale_trace(monkeypatch)
+    with trace.use_span(turn_span(state=TraceState([("moot", "m1")]))):
+        _, run = run_recorded(tmp_path, spec_of(), watch=TRACE_VARIABLES)
+    assert run["watched"] == {
+        "TRACEPARENT": f"00-{TRACE_ID}-{SPAN_ID}-01",
+        "TRACESTATE": "moot=m1",
+        "POD_TRACE_ID": None,
+        "POD_PARENT_SPAN": None,
+    }
+
+
+def test_an_unsampled_span_is_passed_on_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _a_stale_trace(monkeypatch)
+    with trace.use_span(turn_span(sampled=False)):
+        _, run = run_recorded(tmp_path, spec_of(), watch=TRACE_VARIABLES)
+    assert run["watched"]["TRACEPARENT"] == f"00-{TRACE_ID}-{SPAN_ID}-00"
+    assert run["watched"]["TRACESTATE"] is None
+
+
+def test_with_no_current_trace_claude_code_gets_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _a_stale_trace(monkeypatch)
+    _, run = run_recorded(tmp_path, spec_of(), watch=TRACE_VARIABLES)
+    assert run["watched"] == dict.fromkeys(TRACE_VARIABLES)
+
+
+def test_the_rest_of_the_environment_goes_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
+    with trace.use_span(turn_span()):
+        _, run = run_recorded(tmp_path, spec_of(), watch=("CLAUDE_CODE_ENABLE_TELEMETRY", "PATH"))
+    assert run["watched"] == {
+        "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+        "PATH": os.environ["PATH"],
+    }

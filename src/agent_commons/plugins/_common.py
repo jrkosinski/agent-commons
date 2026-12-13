@@ -18,6 +18,13 @@ from ..registry import BackendUnavailable
 from ..spec import SpecError
 from ..turn import Message
 
+TRACE_VARIABLES = (  # what a child could read a parent span from: W3C's, then context-pods'
+    "TRACEPARENT",
+    "TRACESTATE",
+    "POD_TRACE_ID",
+    "POD_PARENT_SPAN",
+)
+
 ANSWER_TIMEOUT = 900.0  # seconds a pod has to answer: its ask runs a model of its own
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
@@ -57,6 +64,15 @@ def _traced(caller: otel_context.Context, work: Coroutine[Any, Any, Any]) -> Any
         return asyncio.run(work)
     finally:
         otel_context.detach(token)
+
+
+def environment_without_trace() -> dict[str, str]:
+    """This process's environment, with no trace in it for a child to take as its parent.
+
+    A trace here isn't the turn's: a shell exported it, or this program runs under something that
+    set one, a Bash tool of Claude Code's or a pod. A backend gives its child the current span's.
+    """
+    return {k: v for k, v in os.environ.items() if k not in TRACE_VARIABLES}
 
 
 def string_map(value: Any, what: str, where: str) -> dict[str, str]:

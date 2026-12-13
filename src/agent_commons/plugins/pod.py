@@ -22,7 +22,8 @@ connected to.
 When the turn runs inside an OpenTelemetry span, the pod joins its trace: its server gets the
 span's trace id and span id as POD_TRACE_ID and POD_PARENT_SPAN, the variables context-pods reads,
 or, over HTTP, in the `x-pod-call` header a running pod server reads them from. The trace is the
-span's alone: a spec can't set it, and a pod started here doesn't inherit one from this process.
+span's alone: a spec can't set it, and a pod started here doesn't inherit one from this process,
+context-pods' or W3C's.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
-import os
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,6 +44,7 @@ from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Message, Turn
 from ._common import (
     ANSWER_TIMEOUT,
+    environment_without_trace,
     from_spec_folder,
     run_to_completion,
     runnable,
@@ -263,7 +264,7 @@ async def _ask(
             command=settings.command,
             args=[str(settings.folder)],
             env={
-                **{k: v for k, v in os.environ.items() if k not in TRACE},
+                **environment_without_trace(),
                 **settings.env,
                 **carried,
             },

@@ -28,8 +28,12 @@ their headers and environment stay off the command line. A `${VAR}`, or `${VAR:-
 stdio server's `command`, `args` or `env` is filled in from this process's environment first. Each
 server's tools are approved by name, or the whole server when the spec lists none. A stdio server
 whose command won't be found where Claude Code starts it is refused before Claude Code starts, which
-would go on without it. Without `cwd`
-the agent runs in an empty folder made for the turn and removed after it.
+would go on without it. Without `cwd` the agent runs in an empty folder made for the turn and
+removed after it.
+
+When the turn runs inside an OpenTelemetry span, Claude Code gets the span as TRACEPARENT and
+TRACESTATE, which `claude -p` reads the parent of its own spans from. The trace is the span's alone:
+one in this process's environment isn't passed on.
 
 The binary is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or
 inside the VS Code extension. Adapted from context-pods' `claude.py`.
@@ -49,10 +53,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Action, Message, Turn, Usage
 from ._common import (
+    environment_without_trace,
     expanded,
     from_spec_folder,
     plain_name,
@@ -397,6 +404,17 @@ def read_stream(stdout: str) -> tuple[dict[str, Any] | None, tuple[Action, ...]]
     return final, tuple(calls.values())
 
 
+def environment() -> dict[str, str]:
+    """Claude Code's environment: this process's, with the current span as its parent.
+
+    `claude -p` reads the span its own spans go under from TRACEPARENT and TRACESTATE. They're the
+    current span's alone, sampled or not; with no span there's none, whatever this process has.
+    """
+    carried: dict[str, str] = {}
+    TraceContextTextMapPropagator().inject(carried)
+    return {**environment_without_trace(), **{k.upper(): v for k, v in carried.items()}}
+
+
 @contextmanager
 def _folder(settings: Settings) -> Iterator[Path]:
     if settings.cwd is not None:
@@ -456,6 +474,7 @@ class ClaudeCodeBackend:
                     capture_output=True,
                     text=True,
                     cwd=cwd,
+                    env=environment(),
                     timeout=settings.timeout,
                     check=False,
                 )
