@@ -8,7 +8,8 @@ import sys
 from collections.abc import Sequence
 
 from opentelemetry import context as otel_context
-from opentelemetry import propagate, trace
+from opentelemetry import trace
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from .agent import agent_from
 from .registry import BackendUnavailable, TurnFailed, UnknownBackend, backends, check_spec
@@ -69,19 +70,16 @@ def parser() -> argparse.ArgumentParser:
 def started_in() -> otel_context.Context:
     """The context a turn runs in: the program's, or the trace its environment names.
 
-    A span the program already has is kept. Without one, TRACEPARENT, TRACESTATE and BAGGAGE are
-    read as the program's propagators read them: a Bash command Claude Code runs while its tracing
-    is on has them, and a turn run from one goes under that command's span.
+    A span the program already has is kept. Without one, TRACEPARENT and TRACESTATE are read as W3C
+    has them, whatever OTEL_PROPAGATORS says, since those are W3C's names and Claude Code writes
+    them: a Bash command it runs while its tracing is on has them, and a turn run from one goes
+    under that command's span.
     """
     current = otel_context.get_current()
-    carrier = {
-        k.lower(): os.environ[k]
-        for k in ("TRACEPARENT", "TRACESTATE", "BAGGAGE")
-        if k in os.environ
-    }
+    carrier = {k.lower(): os.environ[k] for k in ("TRACEPARENT", "TRACESTATE") if k in os.environ}
     if not carrier or trace.get_current_span(current).get_span_context().is_valid:
         return current
-    return propagate.extract(carrier, context=current)
+    return TraceContextTextMapPropagator().extract(carrier, context=current)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

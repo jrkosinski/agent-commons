@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -97,15 +100,17 @@ PARENT = f"00-{'ab' * 16}-{'cd' * 8}-01"
 CALLER = SpanContext(0x5CA1AB1E << 96, 0x0DDBA11 << 32, False, TraceFlags(TraceFlags.SAMPLED))
 
 
-def _claude_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str | None:
-    """Run a claude spec through the command; the TRACEPARENT Claude Code was started with."""
+def _claude_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str = "TRACEPARENT"
+) -> str | None:
+    """Run a claude spec through the command; the variable Claude Code was started with."""
     record = tmp_path / "run.json"
-    binary = fake_claude(tmp_path, result=result_event(), record=record, watch=("TRACEPARENT",))
+    binary = fake_claude(tmp_path, result=result_event(), record=record, watch=(variable,))
     monkeypatch.setenv("AGENT_COMMONS_CLAUDE", binary)
     spec = tmp_path / "agent.yaml"
     spec.write_text("name: a\nbackend: claude\ninstructions: x\n", encoding="utf-8")
     assert main(["run", str(spec), "hi"]) == 0
-    given: str | None = json.loads(record.read_text(encoding="utf-8"))["watched"]["TRACEPARENT"]
+    given: str | None = json.loads(record.read_text(encoding="utf-8"))["watched"][variable]
     return given
 
 
@@ -129,3 +134,36 @@ def test_run_keeps_a_callers_span(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 def test_run_with_no_trace_passes_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert _claude_given(tmp_path, monkeypatch) is None
+
+
+def test_run_takes_the_environments_trace_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRACEPARENT", PARENT)
+    monkeypatch.setenv("TRACESTATE", "vendor=kept")
+    assert _claude_given(tmp_path, monkeypatch, "TRACESTATE") == "vendor=kept"
+
+
+def test_run_reads_traceparent_as_w3c_whatever_the_propagators(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from opentelemetry import propagate
+    from opentelemetry.propagators.composite import CompositePropagator
+
+    monkeypatch.setattr(propagate, "_HTTP_TEXT_FORMAT", CompositePropagator([]))  # as under `none`
+    monkeypatch.setenv("TRACEPARENT", PARENT)
+    assert _claude_given(tmp_path, monkeypatch) == PARENT
+
+
+def test_a_propagator_that_isnt_installed_doesnt_stop_the_command() -> None:
+    env = {**os.environ, "OTEL_PROPAGATORS": "b3"}
+    done = subprocess.run(
+        [sys.executable, "-m", "agent_commons.cli", "backends"],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "claude" in done.stdout
