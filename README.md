@@ -145,14 +145,15 @@ to the spec, and the server runs in the spec's folder. Its tools are named for i
 and pydantic-ai's own config files name them: `records_ask` for the server `records`, so two pods
 can each offer `ask`. The server gets the environment mcp passes on as safe (the PATH, the home
 folder) and the spec's `env` on top, not this process's keys. A key it needs is named in `env` as
-`${POD_KEY}`, or `${POD_TIER:-small}` with a default, and filled in from this process's environment.
-So the same spec reaches a context pod's `pod-server` over stdio on either backend.
+`${POD_KEY}`, or `${POD_TIER:-small}` with a default, and filled in from this process's environment;
+`command` and `args` can name variables the same way. So the same spec reaches a context pod's `pod-server` over stdio on either backend.
 
 The backend's check builds the agent as `run` does, with the turn's tools, and doesn't run it, so
 pydantic-ai's complaints come before a turn: a spec whose provider has no key set is refused there,
 as is an `env` value naming a variable that isn't set and has no default. The check doesn't start a
-server over stdio. One that won't start fails its turn with `TurnFailed`, as does a model that runs
-out of retries. `run` works inside a running event loop, on a thread of its own.
+server over stdio, but one whose command won't be found where it starts (on its own PATH, from the
+spec's folder) is refused there, and at the run, with `BackendUnavailable`. A server that won't start fails its turn with `TurnFailed`, as does a model
+that runs out of retries. `run` works inside a running event loop, on a thread of its own.
 
 `options.instrument: true` switches on pydantic-ai's OpenTelemetry spans, for every agent in the
 process. Importing the backend turns off pydantic-ai's update check and banner; a program that
@@ -179,10 +180,13 @@ listed. The read tools work inside the folder the agent runs in and nowhere else
 
 The only MCP servers are the spec's and the turn's, over HTTP (`url`, `headers`,
 `authorization_token`) or stdio (`command`, `args`, `env`), written to a file only the user can
-read. A stdio server's `command` or argument beginning `./` or `../` is relative to the spec, and an
-`env` value of `${VAR}` or `${VAR:-default}` is filled in from this process's environment. A
-server's tools are allowed by name with `allowed_tools`, or all of them when it's left out. A
-capability granted for a turn that isn't an MCP server is ignored. `options.effort` and
+read. A stdio server's `command` or argument beginning `./` or `../` is relative to the spec, and a
+`${VAR}` or `${VAR:-default}` in its `command`, `args` or `env` is filled in from this process's
+environment. A server's tools are allowed by name with `allowed_tools`, or all of them when it's
+left out. A stdio server whose command won't be found where Claude Code starts it (on its own PATH,
+from the turn's folder) is refused, at the check and the run, with `BackendUnavailable`, since
+Claude Code would go on without it. A capability granted for a turn that
+isn't an MCP server is ignored. `options.effort` and
 `options.timeout` pass through.
 
 A run that ends in an error result, crashes or passes its timeout raises `TurnFailed`. The binary

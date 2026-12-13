@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -487,7 +488,6 @@ def test_an_env_value_naming_an_unset_variable_is_refused(
     ("pod", "command", "said"),
     [
         ({"refuse": "no POD.md here"}, "./pod-server", "Connection closed"),
-        ({}, "./missing", "No such file"),
     ],
 )
 def test_a_stdio_server_that_wont_start_fails_the_turn(
@@ -498,6 +498,62 @@ def test_a_stdio_server_that_wont_start_fails_the_turn(
     with pytest.raises(
         TurnFailed, match=rf"^archivist: MCP server 'records' didn't start: .*{said}"
     ):
+        PydanticAIBackend().run(spec, CONVERSATION, ())
+
+
+@pytest.mark.parametrize("command", ["./missing", "no-such-program-here"])
+def test_a_stdio_server_that_isnt_a_program_is_refused(tmp_path: Path, command: str) -> None:
+    spec = _stdio_agent(tmp_path, {"command": command})
+    refusal = r"^archivist: MCP server 'records': can't run .*: it isn't a program here$"
+    with pytest.raises(BackendUnavailable, match=refusal):
+        PydanticAIBackend().check(spec)
+    with pytest.raises(BackendUnavailable, match=refusal):
+        PydanticAIBackend().run(spec, CONVERSATION, ())
+
+
+def test_a_stdio_command_is_found_where_the_server_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    fake_pod(programs, name="their-pod")  # on none of this process's PATH
+    (tmp_path / "bin").mkdir()
+    fake_pod(tmp_path / "bin", name="pod-server")
+    monkeypatch.setenv("POD_HOME", str(programs))
+    servers: list[dict[str, Any]] = [
+        {"command": "their-pod", "env": {"PATH": f"{programs}{os.pathsep}{os.environ['PATH']}"}},
+        {"command": "bin/pod-server"},  # in the spec's folder, where the server starts
+        {"command": "${POD_HOME}/their-pod"},
+    ]
+    for server in servers:
+        spec = _stdio_agent(tmp_path, server)
+        PydanticAIBackend().check(spec)
+        assert PydanticAIBackend().run(spec, CONVERSATION, ()).actions
+
+
+def test_a_relative_command_isnt_looked_for_beside_the_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "here" / "bin").mkdir(parents=True)
+    fake_pod(tmp_path / "here" / "bin", name="pod-server")
+    monkeypatch.chdir(tmp_path / "here")
+    spec = _stdio_agent(tmp_path, {"command": "bin/pod-server"})  # the spec's folder has none
+    with pytest.raises(BackendUnavailable, match=r"can't run bin/pod-server"):
+        PydanticAIBackend().check(spec)
+
+
+def test_the_specs_own_errors_come_before_a_missing_program(tmp_path: Path) -> None:
+    spec = _stdio_agent(tmp_path, {"command": "no-such-program-here"})
+    with pytest.raises(SpecError, match=r"^archivist: Unknown model: gibberish"):
+        PydanticAIBackend().check(replace(spec, model="gibberish"))
+
+
+def test_a_stdio_server_that_fails_to_spawn_fails_the_turn(tmp_path: Path) -> None:
+    server = tmp_path / "pod-server"
+    server.write_text("#!/no/such/interpreter\n", encoding="utf-8")
+    server.chmod(0o755)
+    spec = _stdio_agent(tmp_path, {"command": "./pod-server"})
+    with pytest.raises(TurnFailed, match=r"MCP server 'records' didn't start: .*No such file"):
         PydanticAIBackend().run(spec, CONVERSATION, ())
 
 
@@ -588,7 +644,7 @@ def test_a_stdio_server_it_cannot_start_is_refused(
 
 
 def test_a_stdio_server_takes_what_the_claude_backend_takes(tmp_path: Path) -> None:
-    server = {"command": "s", "url": None, "description": "d", "defer_loading": False}
+    server = {"command": sys.executable, "url": None, "description": "d", "defer_loading": False}
     PydanticAIBackend().check(_stdio_agent(tmp_path, server))  # no effect on a local server
 
 
@@ -617,7 +673,7 @@ def test_only_named_servers_can_share_a_name(tmp_path: Path) -> None:
         {"MCP": {"url": "https://one.invalid/mcp", "id": None}},
         {"MCP": {"url": "https://two.invalid/mcp", "id": None}},
     )
-    PydanticAIBackend().check(_stdio_agent(tmp_path, {"command": "s"}), unnamed)
+    PydanticAIBackend().check(_stdio_agent(tmp_path, {"command": sys.executable}), unnamed)
 
 
 def test_a_checked_stdio_server_is_a_value() -> None:

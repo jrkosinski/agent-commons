@@ -24,10 +24,12 @@ settings files and the tools that run code out, `--tools` lists the only built-i
 are denied by name as well, and the permission mode approves nothing that isn't listed. The read
 tools need no approval inside the folder the agent runs in, so they're never approved beyond it.
 The only MCP servers are the spec's and the turn's, written to a file only the user can read, so
-their headers and environment stay off the command line. An `env` value of `${VAR}`, or
-`${VAR:-default}`, is filled in from this process's environment first. Each server's tools are
-approved by name, or the whole server when the spec lists none. Without `cwd` the agent runs in an
-empty folder made for the turn and removed after it.
+their headers and environment stay off the command line. A `${VAR}`, or `${VAR:-default}`, in a
+stdio server's `command`, `args` or `env` is filled in from this process's environment first. Each
+server's tools are approved by name, or the whole server when the spec lists none. A stdio server
+whose command won't be found where Claude Code starts it is refused before Claude Code starts, which
+would go on without it. Without `cwd`
+the agent runs in an empty folder made for the turn and removed after it.
 
 The binary is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or
 inside the VS Code extension. Adapted from context-pods' `claude.py`.
@@ -50,7 +52,15 @@ from typing import Any
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Action, Message, Turn, Usage
-from ._common import expanded, from_spec_folder, plain_name, string_map, transcript
+from ._common import (
+    expanded,
+    from_spec_folder,
+    plain_name,
+    runnable,
+    server_runnable,
+    string_map,
+    transcript,
+)
 
 NAME = "claude"
 BINARY_ENV = "AGENT_COMMONS_CLAUDE"
@@ -218,8 +228,8 @@ def _server(
             raise SpecError(f"{where}: 'args' must be a list of strings")
         server = {
             "type": "stdio",
-            "command": from_spec_folder(run, folder),
-            "args": [from_spec_folder(a, folder) for a in args],
+            "command": from_spec_folder(expanded(run, where), folder),
+            "args": [from_spec_folder(expanded(a, where), folder) for a in args],
         }
         if "env" in settings:
             env = string_map(settings["env"], "env", where)
@@ -396,10 +406,15 @@ def _folder(settings: Settings) -> Iterator[Path]:
         yield Path(empty)
 
 
-def _runnable(binary: str, name: str) -> str:
-    if shutil.which(binary) is None:
-        raise BackendUnavailable(f"{name}: can't run {binary}: it isn't a program here")
-    return binary
+def _servers_runnable(settings: Settings, name: str) -> None:
+    """Refuse a stdio server whose command isn't a program: Claude Code would go on without it.
+
+    Claude Code starts its servers in the turn's folder: `options.cwd`, else an empty one.
+    """
+    for server_id, server in settings.servers.items():
+        if server["type"] == "stdio":
+            who = f"{name}: MCP server {server_id!r}"
+            server_runnable(server["command"], who, settings.cwd, server.get("env", {}))
 
 
 class ClaudeCodeBackend:
@@ -418,8 +433,8 @@ class ClaudeCodeBackend:
 
         Claude Code is asked for its help, to see it can be confined; no model is called.
         """
-        settings_for(spec, tools)
-        binary = _runnable(self.binary or find_binary(), spec.name)
+        _servers_runnable(settings_for(spec, tools), spec.name)
+        binary = runnable(self.binary or find_binary(), spec.name)
         confinement(binary, cli_flags(binary), spec.name)
 
     def run(
@@ -427,7 +442,8 @@ class ClaudeCodeBackend:
     ) -> Turn:
         """One turn: run `claude -p` on the conversation and read its stream."""
         settings = settings_for(spec, tools)
-        binary = _runnable(self.binary or find_binary(), spec.name)
+        _servers_runnable(settings, spec.name)
+        binary = runnable(self.binary or find_binary(), spec.name)
         with (
             tempfile.TemporaryDirectory(prefix="agent-commons-config-") as private,
             _folder(settings) as cwd,
