@@ -22,7 +22,8 @@ its GitHub release notes.
 - A claude turn joins the current OpenTelemetry span: Claude Code gets it as `TRACEPARENT` and
   `TRACESTATE`, which `claude -p` reads the parent of its own spans from, and its stdio servers get
   it as a pod reads it
-- `agent-commons run` takes its turn inside the trace `TRACEPARENT` and `TRACESTATE` name, when set
+- `agent-commons run` takes its turn inside the trace `TRACEPARENT` and `TRACESTATE` name, read as
+  W3C has them, when the program has no span of its own
 - A pod's turn joins the current OpenTelemetry span: the pod's server gets its trace and span ids
   as context-pods reads them, over stdio or HTTP. A spec that sets the trace itself is refused, as
   is an `x-pod-call` header that isn't a JSON object

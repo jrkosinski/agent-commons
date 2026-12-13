@@ -16,7 +16,11 @@ drop `TRACEPARENT`, `TRACESTATE`, `POD_TRACE_ID` and `POD_PARENT_SPAN` from what
 and set only the current span's. A spec can't set any of them where a child would read it.
 
 A program chooses the trace it starts in: `agent-commons run` takes `TRACEPARENT` and `TRACESTATE`
-from its environment as the parent of its turn.
+from its environment as the parent of its turn, read as W3C has them, when the program has no span
+of its own. A span it has comes first (14 December, from the review of agent-entmoot PR #6, whose
+command had the same fault). They're W3C's names, and Claude Code writes them as W3C does, so
+`OTEL_PROPAGATORS` doesn't change how they're read; `BAGGAGE` is left alone, since no backend
+passes it on as part of a trace (the review of PR #9).
 
 ## Why
 

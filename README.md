@@ -208,7 +208,8 @@ agent-commons run examples/greeter/agent.yaml "welcome" --as host
 ```
 
 Started with `TRACEPARENT` set (Claude Code sets it on the Bash commands it runs while its tracing
-is on), `run` takes its turn inside that trace.
+is on), `run` takes its turn inside that trace, with `TRACESTATE`, read as W3C has them whatever
+`OTEL_PROPAGATORS` says. A program that calls `main` inside a span of its own keeps that span.
 
 ## Development
 
