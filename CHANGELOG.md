@@ -16,6 +16,9 @@ its GitHub release notes.
 - An MCP server's `env` values can name this process's variables, as `${VAR}` or
   `${VAR:-default}`, on the claude and pydantic-ai backends
 - A pydantic-ai run whose model runs out of retries raises `TurnFailed`
+- The claude and pydantic-ai backends refuse an MCP server over stdio whose command isn't a program
+  here, at the check and the run, with `BackendUnavailable`, as the pod backend refuses a
+  `pod-server` that isn't there
 - A pod's turn joins the current OpenTelemetry span: the pod's server gets its trace and span ids
   as context-pods reads them, over stdio or HTTP. A spec that sets the trace itself is refused, as
   is an `x-pod-call` header that isn't a JSON object

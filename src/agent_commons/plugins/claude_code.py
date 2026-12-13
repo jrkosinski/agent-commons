@@ -26,8 +26,9 @@ tools need no approval inside the folder the agent runs in, so they're never app
 The only MCP servers are the spec's and the turn's, written to a file only the user can read, so
 their headers and environment stay off the command line. An `env` value of `${VAR}`, or
 `${VAR:-default}`, is filled in from this process's environment first. Each server's tools are
-approved by name, or the whole server when the spec lists none. Without `cwd` the agent runs in an
-empty folder made for the turn and removed after it.
+approved by name, or the whole server when the spec lists none. A stdio server whose command isn't
+a program here is refused before Claude Code starts, which would go on without it. Without `cwd`
+the agent runs in an empty folder made for the turn and removed after it.
 
 The binary is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or
 inside the VS Code extension. Adapted from context-pods' `claude.py`.
@@ -50,7 +51,14 @@ from typing import Any
 from ..registry import BackendUnavailable, TurnFailed
 from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Action, Message, Turn, Usage
-from ._common import expanded, from_spec_folder, plain_name, string_map, transcript
+from ._common import (
+    expanded,
+    from_spec_folder,
+    plain_name,
+    runnable,
+    string_map,
+    transcript,
+)
 
 NAME = "claude"
 BINARY_ENV = "AGENT_COMMONS_CLAUDE"
@@ -396,10 +404,11 @@ def _folder(settings: Settings) -> Iterator[Path]:
         yield Path(empty)
 
 
-def _runnable(binary: str, name: str) -> str:
-    if shutil.which(binary) is None:
-        raise BackendUnavailable(f"{name}: can't run {binary}: it isn't a program here")
-    return binary
+def _servers_runnable(settings: Settings, name: str) -> None:
+    """Refuse a stdio server whose command isn't a program: Claude Code would go on without it."""
+    for server_id, server in settings.servers.items():
+        if server["type"] == "stdio":
+            runnable(server["command"], f"{name}: MCP server {server_id!r}")
 
 
 class ClaudeCodeBackend:
@@ -418,8 +427,8 @@ class ClaudeCodeBackend:
 
         Claude Code is asked for its help, to see it can be confined; no model is called.
         """
-        settings_for(spec, tools)
-        binary = _runnable(self.binary or find_binary(), spec.name)
+        _servers_runnable(settings_for(spec, tools), spec.name)
+        binary = runnable(self.binary or find_binary(), spec.name)
         confinement(binary, cli_flags(binary), spec.name)
 
     def run(
@@ -427,7 +436,8 @@ class ClaudeCodeBackend:
     ) -> Turn:
         """One turn: run `claude -p` on the conversation and read its stream."""
         settings = settings_for(spec, tools)
-        binary = _runnable(self.binary or find_binary(), spec.name)
+        _servers_runnable(settings, spec.name)
+        binary = runnable(self.binary or find_binary(), spec.name)
         with (
             tempfile.TemporaryDirectory(prefix="agent-commons-config-") as private,
             _folder(settings) as cwd,

@@ -31,7 +31,6 @@ import asyncio
 import importlib.util
 import json
 import os
-import shutil
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -47,6 +46,7 @@ from ._common import (
     ANSWER_TIMEOUT,
     from_spec_folder,
     run_to_completion,
+    runnable,
     string_map,
     transcript,
 )
@@ -296,11 +296,6 @@ def _innermost(error: BaseException) -> BaseException:
     return error
 
 
-def _runnable(command: str, name: str) -> None:
-    if shutil.which(command) is None:
-        raise BackendUnavailable(f"{name}: can't run {command}: it isn't a program here")
-
-
 class PodBackend:
     """Asks a context pod, over MCP, for its next message in the conversation."""
 
@@ -316,7 +311,7 @@ class PodBackend:
         if importlib.util.find_spec("mcp") is None:
             raise BackendUnavailable(NEEDS_EXTRA)
         if settings.url is None:
-            _runnable(settings.command, spec.name)
+            runnable(settings.command, spec.name)
 
     def run(
         self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]
@@ -328,7 +323,7 @@ class PodBackend:
         del tools
         settings = settings_for(spec)
         if settings.url is None:
-            _runnable(settings.command, spec.name)
+            runnable(settings.command, spec.name)
         with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errors:
             try:
                 said, failed = run_to_completion(

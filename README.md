@@ -151,8 +151,9 @@ So the same spec reaches a context pod's `pod-server` over stdio on either backe
 The backend's check builds the agent as `run` does, with the turn's tools, and doesn't run it, so
 pydantic-ai's complaints come before a turn: a spec whose provider has no key set is refused there,
 as is an `env` value naming a variable that isn't set and has no default. The check doesn't start a
-server over stdio. One that won't start fails its turn with `TurnFailed`, as does a model that runs
-out of retries. `run` works inside a running event loop, on a thread of its own.
+server over stdio, but a command that isn't a program here is refused there, and at the run, with
+`BackendUnavailable`. A server that won't start fails its turn with `TurnFailed`, as does a model
+that runs out of retries. `run` works inside a running event loop, on a thread of its own.
 
 `options.instrument: true` switches on pydantic-ai's OpenTelemetry spans, for every agent in the
 process. Importing the backend turns off pydantic-ai's update check and banner; a program that
@@ -181,8 +182,10 @@ The only MCP servers are the spec's and the turn's, over HTTP (`url`, `headers`,
 `authorization_token`) or stdio (`command`, `args`, `env`), written to a file only the user can
 read. A stdio server's `command` or argument beginning `./` or `../` is relative to the spec, and an
 `env` value of `${VAR}` or `${VAR:-default}` is filled in from this process's environment. A
-server's tools are allowed by name with `allowed_tools`, or all of them when it's left out. A
-capability granted for a turn that isn't an MCP server is ignored. `options.effort` and
+server's tools are allowed by name with `allowed_tools`, or all of them when it's left out. A stdio
+server whose command isn't a program here is refused, at the check and the run, with
+`BackendUnavailable`, since Claude Code would go on without it. A capability granted for a turn that
+isn't an MCP server is ignored. `options.effort` and
 `options.timeout` pass through.
 
 A run that ends in an error result, crashes or passes its timeout raises `TurnFailed`. The binary

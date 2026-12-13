@@ -33,8 +33,8 @@ prefill. Tool calls the run made come back as the turn's actions.
 
 pydantic-ai's own complaints about a spec (an unknown model, a capability it can't build, a missing
 key) come back as `SpecError`, and a missing provider package as `BackendUnavailable`, each with
-the agent's name in front. A run that fails (a server that won't start, a model out of retries)
-raises `TurnFailed`. `run` works inside a running event loop too, on a thread of its own.
+the agent's name in front, as is a server over stdio whose command isn't a program here. A run that
+fails (a server that won't start, a model out of retries) raises `TurnFailed`. `run` works inside a running event loop too, on a thread of its own.
 
 Needs the extra: `pip install agentcommons[pydantic-ai]`. pydantic-ai checks for updates and prints
 a banner unless told not to; importing this module tells it not to, since an agent runtime
@@ -59,6 +59,7 @@ from ._common import (
     from_spec_folder,
     plain_name,
     run_to_completion,
+    runnable,
     string_map,
 )
 
@@ -295,6 +296,8 @@ class PydanticAIBackend:
         pydantic_ai = _pydantic_ai()
         data = spec_dict(spec, tools)
         started = [(s, _toolset(s, spec.name)) for s in stdio_servers(spec, tools)]
+        for server, _ in started:
+            runnable(server.command, f"{spec.name}: MCP server {server.id!r}")
         try:
             agent = pydantic_ai.Agent.from_spec(
                 data, model=self.model, tools=self.tools, toolsets=[t for _, t in started]

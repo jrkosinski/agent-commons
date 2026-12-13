@@ -487,7 +487,6 @@ def test_an_env_value_naming_an_unset_variable_is_refused(
     ("pod", "command", "said"),
     [
         ({"refuse": "no POD.md here"}, "./pod-server", "Connection closed"),
-        ({}, "./missing", "No such file"),
     ],
 )
 def test_a_stdio_server_that_wont_start_fails_the_turn(
@@ -498,6 +497,16 @@ def test_a_stdio_server_that_wont_start_fails_the_turn(
     with pytest.raises(
         TurnFailed, match=rf"^archivist: MCP server 'records' didn't start: .*{said}"
     ):
+        PydanticAIBackend().run(spec, CONVERSATION, ())
+
+
+@pytest.mark.parametrize("command", ["./missing", "no-such-program-here"])
+def test_a_stdio_server_that_isnt_a_program_is_refused(tmp_path: Path, command: str) -> None:
+    spec = _stdio_agent(tmp_path, {"command": command})
+    refusal = r"^archivist: MCP server 'records': can't run .*: it isn't a program here$"
+    with pytest.raises(BackendUnavailable, match=refusal):
+        PydanticAIBackend().check(spec)
+    with pytest.raises(BackendUnavailable, match=refusal):
         PydanticAIBackend().run(spec, CONVERSATION, ())
 
 
@@ -588,7 +597,7 @@ def test_a_stdio_server_it_cannot_start_is_refused(
 
 
 def test_a_stdio_server_takes_what_the_claude_backend_takes(tmp_path: Path) -> None:
-    server = {"command": "s", "url": None, "description": "d", "defer_loading": False}
+    server = {"command": sys.executable, "url": None, "description": "d", "defer_loading": False}
     PydanticAIBackend().check(_stdio_agent(tmp_path, server))  # no effect on a local server
 
 
@@ -617,7 +626,7 @@ def test_only_named_servers_can_share_a_name(tmp_path: Path) -> None:
         {"MCP": {"url": "https://one.invalid/mcp", "id": None}},
         {"MCP": {"url": "https://two.invalid/mcp", "id": None}},
     )
-    PydanticAIBackend().check(_stdio_agent(tmp_path, {"command": "s"}), unnamed)
+    PydanticAIBackend().check(_stdio_agent(tmp_path, {"command": sys.executable}), unnamed)
 
 
 def test_a_checked_stdio_server_is_a_value() -> None:

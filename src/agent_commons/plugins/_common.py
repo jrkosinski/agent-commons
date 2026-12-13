@@ -7,12 +7,14 @@ import concurrent.futures
 import html
 import os
 import re
+import shutil
 from collections.abc import Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from opentelemetry import context as otel_context
 
+from ..registry import BackendUnavailable
 from ..spec import SpecError
 from ..turn import Message
 
@@ -71,6 +73,13 @@ def from_spec_folder(path: str, folder: Path | None) -> str:
     if folder is None or not path.startswith(("./", "../")):
         return path
     return str((folder / path).resolve())
+
+
+def runnable(command: str, who: str) -> str:
+    """The command, when it's a program here; otherwise `BackendUnavailable`, naming `who`."""
+    if shutil.which(command) is None:
+        raise BackendUnavailable(f"{who}: can't run {command}: it isn't a program here")
+    return command
 
 
 def plain_name(value: str, where: str) -> str:

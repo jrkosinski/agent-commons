@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -170,7 +171,14 @@ def test_model_and_effort_pass_through(tmp_path: Path) -> None:
     assert flag_value(run["argv"], "--effort") == "low"
 
 
-def test_mcp_capabilities_become_claude_codes_servers(tmp_path: Path) -> None:
+def test_mcp_capabilities_become_claude_codes_servers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    (programs / "pod-server").write_text("#!/bin/sh\n", encoding="utf-8")
+    (programs / "pod-server").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
     spec = spec_of(
         capabilities=[
             {"MCP": {"url": "https://mcp.example/mcp", "id": "wiki", "allowed_tools": ["ask"]}},
@@ -206,6 +214,26 @@ def test_mcp_capabilities_become_claude_codes_servers(tmp_path: Path) -> None:
     }
     allowed = argv[argv.index("--allowedTools") + 1 :]
     assert allowed == ["mcp__wiki__ask", "mcp__shop", "mcp__extra"]
+
+
+def test_a_stdio_server_that_isnt_a_program_is_refused(tmp_path: Path) -> None:
+    granted = parse_spec(
+        {
+            "name": "p",
+            "instructions": "p",
+            "capabilities": [{"MCP": {"command": "no-such-program-here", "id": "shop"}}],
+        }
+    ).capabilities
+    record = tmp_path / "run.json"
+    backend_ = ClaudeCodeBackend(binary=fake_claude(tmp_path, result=result_event(), record=record))
+    refusal = (
+        r"^skeptic: MCP server 'shop': can't run no-such-program-here: it isn't a program here$"
+    )
+    with pytest.raises(BackendUnavailable, match=refusal):
+        backend_.check(spec_of(), granted)
+    with pytest.raises(BackendUnavailable, match=refusal):
+        backend_.run(spec_of(), CONVERSATION, granted)
+    assert not record.exists()  # Claude Code never started
 
 
 def test_tool_calls_become_actions(tmp_path: Path) -> None:
