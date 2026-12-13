@@ -61,6 +61,7 @@ from ._common import (
     ANSWER_TIMEOUT,
     expanded,
     from_spec_folder,
+    no_trace,
     plain_name,
     run_to_completion,
     server_runnable,
@@ -143,6 +144,7 @@ def _stdio_server(capability: Capability, name: str, spec: AgentSpec) -> StdioSe
     if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
         raise SpecError(f"{where}: 'args' must be a list of strings")
     env = string_map(settings.get("env", {}), "env", where)
+    no_trace(env, "env", where)
     allowed = settings.get("allowed_tools")
     if allowed is not None and (
         not isinstance(allowed, list) or not allowed or not all(isinstance(t, str) for t in allowed)

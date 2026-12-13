@@ -245,13 +245,21 @@ def test_it_runs_inside_a_running_loop(tmp_path: Path) -> None:
         ({"url": "http://x", "model": "haiku"}, r"keeps its own model"),
         (
             {"pod": "shop", "env": {"POD_TRACE_ID": TRACE_ID}},
-            r"options\.env can't set POD_TRACE_ID or POD_PARENT_SPAN; a pod joins the trace",
+            r"options\.env can't set POD_TRACE_ID; the trace is the span the turn runs in",
+        ),
+        (
+            {"pod": "shop", "env": {"TRACEPARENT": f"00-{TRACE_ID}-{SPAN_ID}-01"}},
+            r"options\.env can't set TRACEPARENT; the trace is the span the turn runs in",
         ),
         ({"url": "http://x", "headers": {"x-pod-call": "not json"}}, r"must be a JSON object"),
         ({"url": "http://x", "headers": {"X-Pod-Call": '["a list"]'}}, r"must be a JSON object"),
         (
             {"url": "http://x", "headers": {"x-pod-call": json.dumps({"POD_PARENT_SPAN": "x"})}},
-            r"x-pod-call can't set POD_TRACE_ID or POD_PARENT_SPAN",
+            r"x-pod-call can't set POD_PARENT_SPAN",
+        ),
+        (
+            {"url": "http://x", "headers": {"x-pod-call": json.dumps({"TRACESTATE": "a=b"})}},
+            r"x-pod-call can't set TRACESTATE",
         ),
         (
             {"pod": "shop", "model": "haiku", "env": {"POD_MODEL": "opus"}},
@@ -432,6 +440,17 @@ def test_the_pod_joins_the_current_trace(tmp_path: Path, monkeypatch: pytest.Mon
         PodBackend().run(spec_in(tmp_path), CONVERSATION, ())
     asked = json.loads(record.read_text(encoding="utf-8"))
     assert (asked["trace"], asked["parent"]) == (TRACE_ID, SPAN_ID)
+
+
+def test_a_w3c_trace_in_this_processs_environment_doesnt_reach_the_pod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TRACEPARENT", f"00-{'ee' * 16}-{'ff' * 8}-01")
+    monkeypatch.setenv("TRACESTATE", "stale=yes")
+    with trace.use_span(NonRecordingSpan(TURN)):
+        _, record = asked(tmp_path, watch=("TRACEPARENT", "TRACESTATE"))
+    assert record["watched"] == {"TRACEPARENT": None, "TRACESTATE": None}
+    assert (record["trace"], record["parent"]) == (TRACE_ID, SPAN_ID)
 
 
 def test_with_no_current_trace_the_pod_starts_its_own(

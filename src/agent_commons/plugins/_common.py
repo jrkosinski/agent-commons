@@ -13,10 +13,18 @@ from pathlib import Path
 from typing import Any
 
 from opentelemetry import context as otel_context
+from opentelemetry import trace
 
 from ..registry import BackendUnavailable
 from ..spec import SpecError
 from ..turn import Message
+
+TRACE_VARIABLES = (  # what a child could read a parent span from: W3C's, then context-pods'
+    "TRACEPARENT",
+    "TRACESTATE",
+    "POD_TRACE_ID",
+    "POD_PARENT_SPAN",
+)
 
 ANSWER_TIMEOUT = 900.0  # seconds a pod has to answer: its ask runs a model of its own
 NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
@@ -57,6 +65,36 @@ def _traced(caller: otel_context.Context, work: Coroutine[Any, Any, Any]) -> Any
         return asyncio.run(work)
     finally:
         otel_context.detach(token)
+
+
+def environment_without_trace() -> dict[str, str]:
+    """This process's environment, with no trace in it for a child to take as its parent.
+
+    A trace here isn't the turn's: a shell exported it, or this program runs under something that
+    set one, a Bash tool of Claude Code's or a pod. A backend gives its child the current span's.
+    """
+    return {k: v for k, v in os.environ.items() if k not in TRACE_VARIABLES}
+
+
+def pod_trace() -> dict[str, str]:
+    """The current span's trace, as context-pods reads it; nothing when there's no span."""
+    span = trace.get_current_span().get_span_context()
+    if not span.is_valid:
+        return {}
+    return {
+        "POD_TRACE_ID": trace.format_trace_id(span.trace_id),
+        "POD_PARENT_SPAN": trace.format_span_id(span.span_id),
+    }
+
+
+def no_trace(values: Mapping[str, Any], what: str, where: str) -> None:
+    """Refuse a trace a spec sets: what a turn calls goes under the span the turn runs in."""
+    named = [k for k in TRACE_VARIABLES if k in values]
+    if named:
+        raise SpecError(
+            f"{where}: {what} can't set {' or '.join(named)}; "
+            "the trace is the span the turn runs in"
+        )
 
 
 def string_map(value: Any, what: str, where: str) -> dict[str, str]:

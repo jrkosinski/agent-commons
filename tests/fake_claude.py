@@ -1,9 +1,9 @@
 """A stand-in `claude` binary for the claude backend's tests: a script, written into a folder.
 
 It answers `--version` and `--help` with the flags it's given. Otherwise it reads its prompt from
-standard input, records its arguments, folder, prompt and MCP config file as JSON when told where,
-waits when told to, prints the stream-json events it's given, then a result event, and exits with
-the code it's given. It makes no network call.
+standard input, records its arguments, folder, prompt, MCP config file and the environment variables
+it's told to watch as JSON when told where, waits when told to, prints the stream-json events it's
+given, then a result event, and exits with the code it's given. It makes no network call.
 """
 
 from __future__ import annotations
@@ -34,7 +34,8 @@ if "--mcp-config" in args:
         mcp = {{"path": path, "mode": os.stat(path).st_mode & 0o777, "config": json.load(file)}}
 if {record!r}:
     with open({record!r}, "w") as file:
-        json.dump({{"argv": args, "cwd": os.getcwd(), "prompt": prompt, "mcp": mcp}}, file)
+        json.dump({{"argv": args, "cwd": os.getcwd(), "prompt": prompt, "mcp": mcp,
+                   "watched": {{k: os.environ.get(k) for k in {watch!r}}}}}, file)
 time.sleep({delay!r})
 for event in json.loads({events!r}):
     print(json.dumps(event), flush=True)
@@ -82,6 +83,7 @@ def fake_claude(
     delay: float = 0,
     stderr: str = "",
     exit_code: int = 0,
+    watch: tuple[str, ...] = (),
     name: str = "claude",
 ) -> str:
     """Write the stand-in into `folder` and return its path."""
@@ -97,6 +99,7 @@ def fake_claude(
             result=json.dumps(result) if result is not None else "",
             stderr=stderr,
             exit_code=exit_code,
+            watch=list(watch),
         ),
         encoding="utf-8",
     )

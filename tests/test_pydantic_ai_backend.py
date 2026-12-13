@@ -681,3 +681,15 @@ def test_a_checked_stdio_server_is_a_value() -> None:
     [server] = stdio_servers(spec, ())
     assert hash(server) == hash(stdio_servers(spec, ())[0])
     assert server.env == (("A", "b"),)
+
+
+@pytest.mark.parametrize(
+    "variable", ["TRACEPARENT", "TRACESTATE", "POD_TRACE_ID", "POD_PARENT_SPAN"]
+)
+def test_a_stdio_servers_env_cant_set_the_trace(variable: str) -> None:
+    spec = _stdio_agent(Path("/x"), {"command": "s", "env": {variable: "x"}})
+    with pytest.raises(
+        SpecError,
+        match=rf"^archivist: MCP server 'records': env can't set {variable}; the trace is the span",
+    ):
+        PydanticAIBackend().check(spec)

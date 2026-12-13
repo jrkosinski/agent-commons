@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
+
+from opentelemetry import context as otel_context
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from .agent import agent_from
 from .registry import BackendUnavailable, TurnFailed, UnknownBackend, backends, check_spec
@@ -62,6 +66,16 @@ def parser() -> argparse.ArgumentParser:
     return top
 
 
+def started_in() -> otel_context.Context:
+    """The trace this program was started inside, from TRACEPARENT and TRACESTATE when set.
+
+    A Bash command Claude Code runs while tracing is on has them, so a turn run from one goes under
+    that command's span. Unset, the turn's trace is its own.
+    """
+    carrier = {k.lower(): os.environ[k] for k in ("TRACEPARENT", "TRACESTATE") if k in os.environ}
+    return TraceContextTextMapPropagator().extract(carrier)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line. Returns the exit code."""
     args = parser().parse_args(argv)
@@ -69,7 +83,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _check(args.spec)
     if args.command == "backends":
         return _backends()
-    return _run(args.spec, args.prompt, args.speaker)
+    token = otel_context.attach(started_in())
+    try:
+        return _run(args.spec, args.prompt, args.speaker)
+    finally:
+        otel_context.detach(token)
 
 
 if __name__ == "__main__":  # pragma: no cover
