@@ -26,8 +26,8 @@ says why.
 
 ## Status
 
-The spec, the interface, the registry, the command line, and four backends: `scripted`,
-`pydantic-ai`, `claude` and `pod`. The claude and pod backends have made real calls; the
+The spec, the interface, the registry, the command line, and five backends: `scripted`,
+`pydantic-ai`, `claude`, `pod` and `human`. The claude and pod backends have made real calls; the
 pydantic-ai backend has run on pydantic-ai's offline models only so far.
 
 Install with `pip install agentcommons` once it's on PyPI, `agentcommons[pydantic-ai]` for the
@@ -96,6 +96,7 @@ to import is skipped, and the rest still load.
 | `claude` | Headless Claude Code (`claude -p`), confined to what the spec grants | Shipped |
 | `pydantic-ai` | `Agent.from_spec`, the model through any provider pydantic-ai knows; the `pydantic-ai` extra | Shipped |
 | `pod` | A context pod over MCP: the conversation becomes an `ask`; the `pod` extra | Shipped |
+| `human` | A person at the terminal, who reads what was said and types the turn | Shipped |
 | `a2a` | A remote agent through its agent card | Planned |
 
 ### The pod Backend
@@ -198,6 +199,28 @@ and a spec can't set one.
 A run that ends in an error result, crashes or passes its timeout raises `TurnFailed`. The binary
 is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or in the VS Code
 extension; one that isn't there raises `BackendUnavailable`.
+
+### The human Backend
+
+A person takes the turn. The spec's `name` is their name in the conversation and its instructions
+are their brief, shown once before their first turn:
+
+```yaml
+name: john
+backend: human
+instructions: You're sitting in on the agents' discussion. Push them on cost.
+```
+
+Each turn shows the person what was said since they last spoke (everything, before their first
+turn), asks for their turn by name, and reads lines until a blank line. A blank line on its own
+passes: the turn is taken with nothing said. The end of input (Ctrl-D) with nothing typed means no
+one is there, and the turn fails with `TurnFailed`. `options.show: false` leaves the conversation
+out, for a program that prints each turn itself, so the person doesn't read it twice.
+
+The person reads standard error and types on standard input, so standard output carries only what
+the calling program prints. With no terminal on standard input there's no one to ask: the check and
+the run raise `BackendUnavailable`. The spec's model and capabilities and a turn's tools are
+ignored. A turn waits as long as the person takes.
 
 ## Command Line
 

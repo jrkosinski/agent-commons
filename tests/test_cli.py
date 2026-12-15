@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -167,3 +168,30 @@ def test_a_propagator_that_isnt_installed_doesnt_stop_the_command() -> None:
     )
     assert done.returncode == 0, done.stderr
     assert "claude" in done.stdout
+
+
+class _Terminal(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def test_run_on_a_human_spec_prints_what_the_person_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = tmp_path / "john.yaml"
+    spec.write_text("name: john\nbackend: human\ninstructions: Answer.\n", encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", _Terminal("Hello back.\n\n"))
+    assert main(["run", str(spec), "welcome", "--as", "host"]) == 0
+    out, err = capsys.readouterr()
+    assert out == "Hello back.\n"
+    assert "host: welcome" in err
+
+
+def test_check_refuses_a_human_spec_with_no_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spec = tmp_path / "john.yaml"
+    spec.write_text("name: john\nbackend: human\ninstructions: Answer.\n", encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert main(["check", str(spec)]) == 1
+    assert "isn't a terminal" in capsys.readouterr().err
