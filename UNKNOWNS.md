@@ -55,3 +55,6 @@ a change answers it.
   limit, and what happens at it, waits for a moot that's run with someone in it
 - **Typing is the terminal's own.** Lines are read as the terminal gives them, so the person has
   backspace and nothing more: no arrow keys, no history, and nothing to fix a line already sent
+- **A turn is one paragraph.** A blank line ends the turn, so a pasted text of several paragraphs
+  goes in up to its first blank line, and the rest is thrown away at the next ask. A turn of more
+  than one paragraph needs another way to end it

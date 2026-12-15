@@ -11,8 +11,9 @@ its GitHub release notes.
 
 - The `human` backend: a person takes the turn at the terminal. They're shown their brief once and
   what was said since they last spoke, and type their turn, ended by a blank line; a blank line on
-  its own passes. With no terminal on standard input, the check and the run refuse. `options.show:
-  false` leaves the conversation out, for a program that prints each turn itself
+  its own passes, and the end of input means they've gone. What was typed before the ask is thrown
+  away. With no terminal on standard input or standard error, the check and the run refuse.
+  `options.show: false` leaves the conversation out, for a program that prints each turn itself
 - The pydantic-ai backend starts an MCP server with a `command` over stdio, in the form the claude
   backend takes, which pydantic-ai's spec form can't express; a server with a `url` is still
   pydantic-ai's own. Its tools are named for it (`records_ask`), it runs in the spec's folder, and

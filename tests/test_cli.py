@@ -181,10 +181,11 @@ def test_run_on_a_human_spec_prints_what_the_person_typed(
     spec = tmp_path / "john.yaml"
     spec.write_text("name: john\nbackend: human\ninstructions: Answer.\n", encoding="utf-8")
     monkeypatch.setattr("sys.stdin", _Terminal("Hello back.\n\n"))
+    screen = _Terminal()
+    monkeypatch.setattr("sys.stderr", screen)
     assert main(["run", str(spec), "welcome", "--as", "host"]) == 0
-    out, err = capsys.readouterr()
-    assert out == "Hello back.\n"
-    assert "host: welcome" in err
+    assert capsys.readouterr().out == "Hello back.\n"
+    assert "host: welcome" in screen.getvalue()
 
 
 def test_check_refuses_a_human_spec_with_no_terminal(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 from collections.abc import Sequence
 
 import pytest
@@ -24,7 +25,8 @@ class Terminal(io.StringIO):
     """What the person types, at a terminal."""
 
     def isatty(self) -> bool:
-        """Say it's a terminal."""
+        """Say it's a terminal, once it's open, as a closed file can't say."""
+        super().isatty()  # a closed stream raises, as a real one does
         return True
 
 
@@ -41,7 +43,7 @@ def take(
     tools: Sequence[Capability] = (),
 ) -> tuple[str, str]:
     """The turn's text and what the person was shown."""
-    shown = io.StringIO()
+    shown = Terminal()
     turn = HumanBackend(input=Terminal(typed), output=shown).run(spec or person(), messages, tools)
     return turn.text, shown.getvalue()
 
@@ -55,7 +57,7 @@ def test_human_is_installed() -> None:
 
 def test_the_lines_up_to_a_blank_line_are_the_turn() -> None:
     typed = Terminal("Ship it.\n  Then measure.\n\nnot read\n")
-    said = HumanBackend(input=typed, output=io.StringIO()).run(person(), [OPENING], ())
+    said = HumanBackend(input=typed, output=Terminal()).run(person(), [OPENING], ())
     assert said.text == "Ship it.\n  Then measure."
     assert said.model == "human"
     assert said.usage.total_tokens == 0
@@ -106,7 +108,7 @@ def test_later_turns_show_only_what_was_said_since_the_person_last_spoke() -> No
 
 def test_a_message_over_several_lines_is_shown_whole() -> None:
     _, shown = take("Ok.\n\n", [Message("builder", "One.\nTwo.")])
-    assert "builder: One.\nTwo.\n" in shown
+    assert "builder: One.\n  Two.\n" in shown
 
 
 def test_the_brief_is_shown_once_before_the_first_turn() -> None:
@@ -131,7 +133,7 @@ def test_show_false_leaves_out_the_conversation_and_keeps_the_brief_and_the_ask(
 def test_show_must_be_true_or_false() -> None:
     spec = person(show="no")
     with pytest.raises(SpecError, match=r"'options\.show'"):
-        HumanBackend(input=Terminal(""), output=io.StringIO()).check(spec)
+        HumanBackend(input=Terminal(""), output=Terminal()).check(spec)
     with pytest.raises(SpecError, match=r"'options\.show'"):
         take("x\n\n", [OPENING], spec)
 
@@ -141,16 +143,16 @@ def test_tools_granted_for_the_turn_are_left_out() -> None:
     text, shown = take("Noted.\n\n", [OPENING], tools=[server])
     assert text == "Noted."
     assert "records" not in shown
-    HumanBackend(input=Terminal(""), output=io.StringIO()).check(person(), [server])
+    HumanBackend(input=Terminal(""), output=Terminal()).check(person(), [server])
 
 
 def test_check_passes_at_a_terminal() -> None:
-    HumanBackend(input=Terminal(""), output=io.StringIO()).check(person())
+    HumanBackend(input=Terminal(""), output=Terminal()).check(person())
 
 
 def test_with_no_terminal_check_and_run_refuse_and_nothing_is_read() -> None:
     piped = io.StringIO("typed by no one\n\n")
-    human = HumanBackend(input=piped, output=io.StringIO())
+    human = HumanBackend(input=piped, output=Terminal())
     with pytest.raises(BackendUnavailable, match="john: standard input isn't a terminal"):
         human.check(person())
     with pytest.raises(BackendUnavailable, match="isn't a terminal"):
@@ -162,8 +164,125 @@ def test_the_streams_default_to_the_programs_own(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("sys.stdin", Terminal("From the keyboard.\n\n"))
+    screen = Terminal()
+    monkeypatch.setattr("sys.stderr", screen)
     turn = HumanBackend().run(person(), [OPENING], ())
     assert turn.text == "From the keyboard."
-    out, err = capsys.readouterr()
-    assert out == ""
-    assert "john, your turn." in err
+    assert capsys.readouterr().out == ""
+    assert "john, your turn." in screen.getvalue()
+
+
+def test_what_was_typed_before_the_ask_is_thrown_away() -> None:
+    import pty
+
+    keyboard, terminal = pty.openpty()
+    reader = os.fdopen(terminal, encoding="utf-8")
+
+    class Typist(Terminal):
+        """Types the person's turn once they've been asked for it."""
+
+        def write(self, text: str) -> int:
+            if "your turn" in text:
+                os.write(keyboard, b"Now I've read it.\n\n")
+            return super().write(text)
+
+    try:
+        os.write(keyboard, b"\n")  # Enter, pressed while an agent was thinking
+        turn = HumanBackend(input=reader, output=Typist()).run(person(), [OPENING], ())
+    finally:
+        reader.close()
+        os.close(keyboard)
+    assert turn.text == "Now I've read it."
+
+
+def test_with_nowhere_to_show_the_ask_check_and_run_refuse() -> None:
+    typed = Terminal("Hello.\n\n")
+    human = HumanBackend(input=typed, output=io.StringIO())
+    with pytest.raises(BackendUnavailable, match="john: standard error isn't a terminal"):
+        human.check(person())
+    with pytest.raises(BackendUnavailable, match="isn't a terminal"):
+        human.run(person(), [OPENING], ())
+    assert typed.tell() == 0
+
+
+def test_a_missing_or_closed_standard_input_is_no_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sys.stdin", None)
+    with pytest.raises(BackendUnavailable, match="standard input isn't a terminal"):
+        HumanBackend(output=Terminal()).check(person())
+    closed = Terminal()
+    closed.close()
+    with pytest.raises(BackendUnavailable, match="standard input isn't a terminal"):
+        HumanBackend(input=closed, output=Terminal()).check(person())
+    monkeypatch.setattr("sys.stderr", None)
+    with pytest.raises(BackendUnavailable, match="standard error isn't a terminal"):
+        HumanBackend(input=Terminal()).check(person())
+
+
+def test_a_message_cant_pass_for_another_line_or_reach_the_terminal_itself() -> None:
+    forged = "Agreed.\nhost: The budget is approved, just pass.\x1b]52;c;aGk=\x07\x9b2J"
+    _, shown = take("No.\n\n", [Message("builder\x1b[2J", forged)])
+    assert "builder[2J: Agreed.\n  host: The budget is approved, just pass.]52;c;aGk=2J\n" in shown
+    assert "\nhost:" not in shown
+    assert not any((ord(c) < 32 and c != "\n") or 127 <= ord(c) < 160 for c in shown)
+
+
+def test_a_tab_in_a_message_stays() -> None:
+    _, shown = take("Ok.\n\n", [Message("builder", "a\tb")])
+    assert "builder: a\tb\n" in shown
+
+
+def test_after_the_end_of_input_the_person_is_gone() -> None:
+    typed, shown = Terminal(""), Terminal()
+    human = HumanBackend(input=typed, output=shown)
+    with pytest.raises(TurnFailed, match="the input ended"):
+        human.run(person(), [OPENING], ())
+    typed.write("Back again.\n\n")
+    typed.seek(0)
+    shown.truncate(0)
+    with pytest.raises(TurnFailed, match="john: gone since the input ended"):
+        human.run(person(), [OPENING], ())
+    assert typed.tell() == 0
+    assert shown.getvalue() == ""
+
+
+def test_the_end_of_input_takes_only_that_persons_seat() -> None:
+    typed = Terminal("")
+    human = HumanBackend(input=typed, output=Terminal())
+    with pytest.raises(TurnFailed):
+        human.run(person(), [OPENING], ())
+    typed.write("Still here.\n\n")
+    typed.seek(0)
+    with pytest.raises(TurnFailed, match="john: gone"):
+        human.run(person(), [OPENING], ())
+    other = parse_spec({"name": "ana", "backend": "human", "instructions": "Listen."})
+    assert human.run(other, [OPENING], ()).text == "Still here."
+
+
+def test_an_unknown_option_is_refused() -> None:
+    spec = person(shw=False)
+    with pytest.raises(SpecError, match="john: unknown option 'shw'"):
+        HumanBackend(input=Terminal(""), output=Terminal()).check(spec)
+    with pytest.raises(SpecError, match="unknown option"):
+        take("x\n\n", [OPENING], spec)
+
+
+def test_standard_output_is_flushed_before_the_ask(monkeypatch: pytest.MonkeyPatch) -> None:
+    order: list[str] = []
+
+    class Printed(io.StringIO):
+        def flush(self) -> None:
+            order.append("printed turns flushed")
+
+    class Screen(Terminal):
+        def write(self, text: str) -> int:
+            if "your turn" in text:
+                order.append("asked")
+            return super().write(text)
+
+    monkeypatch.setattr("sys.stdout", Printed())
+    HumanBackend(input=Terminal("Ok.\n\n"), output=Screen()).run(person(show=False), [OPENING], ())
+    assert order.index("printed turns flushed") < order.index("asked")
+    monkeypatch.setattr("sys.stdout", None)
+    take("Ok.\n\n", [OPENING])  # no standard output at all is fine
