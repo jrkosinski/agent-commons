@@ -15,10 +15,10 @@ print(turn.text, turn.actions, turn.usage)
 The spec is [pydantic-ai's `AgentSpec`](https://pydantic.dev/docs/ai/core-concepts/agent-spec/)
 shape with one field added, `backend`, which names what runs the agent. A backend is a plugin: a
 desire-paths context pod, headless Claude Code, pydantic-ai itself, a remote agent over A2A. This
-package ships four: `scripted`, which replays lines from the spec and calls no model;
+package ships five: `scripted`, which replays lines from the spec and calls no model;
 `pydantic-ai`, pydantic-ai's own `Agent.from_spec` on any model it knows; `claude`, headless
-Claude Code on whatever login the machine has; and `pod`, a context pod answering through its `ask`.
-A2A comes in a pull request from here.
+Claude Code on whatever login the machine has; `pod`, a context pod answering through its `ask`;
+and `human`, a person typing at the terminal. A2A comes in a pull request from here.
 
 The package does one thing. It doesn't serve an agent over MCP or A2A, schedule anything, forward
 tokens or fetch specs from a repository; whoever needs those builds them on top. `docs/decisions/0001`
@@ -26,8 +26,8 @@ says why.
 
 ## Status
 
-The spec, the interface, the registry, the command line, and four backends: `scripted`,
-`pydantic-ai`, `claude` and `pod`. The claude and pod backends have made real calls; the
+The spec, the interface, the registry, the command line, and five backends: `scripted`,
+`pydantic-ai`, `claude`, `pod` and `human`. The claude and pod backends have made real calls; the
 pydantic-ai backend has run on pydantic-ai's offline models only so far.
 
 Install with `pip install agentcommons` once it's on PyPI, `agentcommons[pydantic-ai]` for the
@@ -96,6 +96,7 @@ to import is skipped, and the rest still load.
 | `claude` | Headless Claude Code (`claude -p`), confined to what the spec grants | Shipped |
 | `pydantic-ai` | `Agent.from_spec`, the model through any provider pydantic-ai knows; the `pydantic-ai` extra | Shipped |
 | `pod` | A context pod over MCP: the conversation becomes an `ask`; the `pod` extra | Shipped |
+| `human` | A person at the terminal, who reads what was said and types the turn | Shipped |
 | `a2a` | A remote agent through its agent card | Planned |
 
 ### The pod Backend
@@ -198,6 +199,33 @@ and a spec can't set one.
 A run that ends in an error result, crashes or passes its timeout raises `TurnFailed`. The binary
 is `AGENT_COMMONS_CLAUDE` when set, otherwise the newest Claude Code on the PATH or in the VS Code
 extension; one that isn't there raises `BackendUnavailable`.
+
+### The human Backend
+
+A person takes the turn. The spec's `name` is their name in the conversation and its instructions
+are their brief, shown once before their first turn:
+
+```yaml
+name: john
+backend: human
+instructions: You're sitting in on the agents' discussion. Push them on cost.
+```
+
+Each turn shows the person what was said since they last spoke (everything, before their first
+turn), asks for their turn by name, and reads lines until a blank line. Anything typed before the
+ask is thrown away, since the person hadn't seen what they'd be answering. A blank line on its own
+passes: the turn is taken with nothing said. The end of input (Ctrl-D) with nothing typed means the
+person has gone: that turn fails with `TurnFailed`, and so does each later one of theirs, without
+asking. `options.show: false` leaves the conversation out, for a program that prints each turn
+itself, so the person doesn't read it twice; standard output is flushed before the ask, so those
+turns are on screen first. Any other option is refused.
+
+The person reads standard error and types on standard input, so standard output carries only what
+the calling program prints. A message's control characters are taken out and its later lines
+indented, so it can't pass for another speaker's line or work the terminal. When either stream
+isn't a terminal, there's no one to ask or they wouldn't see the ask: the check and the run raise
+`BackendUnavailable`. The spec's model and capabilities and a turn's tools are ignored. A turn
+waits as long as the person takes.
 
 ## Command Line
 

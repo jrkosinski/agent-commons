@@ -45,3 +45,17 @@ def test_the_pod_extra_declares_what_the_backend_imports() -> None:
     project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
     names = {re.split(r"[<>=\[ ]", d)[0] for d in project["optional-dependencies"]["pod"]}
     assert {"mcp", "httpx2"} <= names
+
+
+def test_the_readme_and_the_docstring_name_every_backend_shipped() -> None:
+    import tomllib
+
+    import agent_commons
+
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    shipped = project["project"]["entry-points"]["agent_commons.backends"]
+    introduction = (root / "README.md").read_text(encoding="utf-8").split("## ")[0]
+    for name in shipped:
+        assert f"`{name}`" in introduction, name
+        assert f"`{name}`" in (agent_commons.__doc__ or ""), name

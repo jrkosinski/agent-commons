@@ -45,3 +45,16 @@ a change answers it.
   call that asked it: that span is Claude Code's, and its docs give one to the Bash commands and
   hooks it runs, not to its stdio servers. A pod would need to read Claude Code's W3C variables, and
   Claude Code to give its servers its own span
+
+## 2026-12-15
+
+- **What a model makes of a pass.** A person's pass reaches the next agent as an empty message
+  from them. Nothing has checked whether Claude Code or a pydantic-ai model reads it as a pass, or
+  takes it as a cue to speak for them
+- **A person's turn has no timeout.** A moot with a person in it waits on them; whether it needs a
+  limit, and what happens at it, waits for a moot that's run with someone in it
+- **Typing is the terminal's own.** Lines are read as the terminal gives them, so the person has
+  backspace and nothing more: no arrow keys, no history, and nothing to fix a line already sent
+- **A turn is one paragraph.** A blank line ends the turn, so a pasted text of several paragraphs
+  goes in up to its first blank line, and the rest is thrown away at the next ask. A turn of more
+  than one paragraph needs another way to end it
