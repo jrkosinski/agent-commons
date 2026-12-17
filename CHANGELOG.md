@@ -14,10 +14,10 @@ its GitHub release notes.
   its own passes, and the end of input means they've gone. What was typed before the ask is thrown
   away. With no terminal on standard input or standard error, the check and the run refuse.
   `options.show: false` leaves the conversation out, for a program that prints each turn itself
-- The `human` backend's `options.wait`: the person has that many seconds to start their turn, or it
-  passes. The clock stops at their first line, and a line half typed when it runs out is thrown
-  away. Where `select` can't watch standard input (Windows' console), the check and the run refuse
-  a wait
+- The `human` backend's `options.wait`: the person has that many seconds to send their first line,
+  or the turn passes and a line half typed by then is thrown away. Once the first line is in, they
+  have as long as they need. Where `select` can't watch standard input (Windows' console), the check
+  and the run refuse a wait
 - The pydantic-ai backend starts an MCP server with a `command` over stdio, in the form the claude
   backend takes, which pydantic-ai's spec form can't express; a server with a `url` is still
   pydantic-ai's own. Its tools are named for it (`records_ask`), it runs in the spec's folder, and

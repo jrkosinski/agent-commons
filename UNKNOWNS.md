@@ -69,3 +69,7 @@ a change answers it.
   they read it on the clock: a long stretch of conversation leaves less of the wait to start in
 - **A wait on Windows.** Python's `select` watches only sockets there, and the check refuses a wait.
   Nothing has run on Windows to see it
+- **A long first line can be lost.** The clock stops at the first line sent, and the terminal sends
+  none until Enter: a person who starts a long first line late loses it when the wait runs out. The
+  ask says to send a first line; whether people do, or a clock that stops at the first key is
+  needed, waits for a moot with a wait in it
