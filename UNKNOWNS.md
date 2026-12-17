@@ -58,3 +58,14 @@ a change answers it.
 - **A turn is one paragraph.** A blank line ends the turn, so a pasted text of several paragraphs
   goes in up to its first blank line, and the rest is thrown away at the next ask. A turn of more
   than one paragraph needs another way to end it
+
+## 2026-12-17
+
+- **A pass by the clock looks like a chosen one.** `options.wait` gives a moot the limit the
+  2026-12-15 entry left open (decision 0012). A turn that passes when the wait runs out is the same
+  empty turn as a blank line, in the transcript too; whether a moot needs to tell them apart waits
+  for one that does
+- **The clock starts at the ask.** What was said since the person last spoke is shown first, and
+  they read it on the clock: a long stretch of conversation leaves less of the wait to start in
+- **A wait on Windows.** Python's `select` watches only sockets there, and the check refuses a wait.
+  Nothing has run on Windows to see it
