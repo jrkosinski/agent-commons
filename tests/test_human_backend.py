@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import io
 import os
-from collections.abc import Sequence
+import threading
+import time
+from collections.abc import Iterator, Sequence
+from typing import TextIO
 
 import pytest
 
@@ -18,7 +21,7 @@ from agent_commons import (
     backend,
     parse_spec,
 )
-from agent_commons.plugins.human import HumanBackend
+from agent_commons.plugins.human import MAX_WAIT, HumanBackend
 
 
 class Terminal(io.StringIO):
@@ -173,8 +176,7 @@ def test_the_streams_default_to_the_programs_own(
 
 
 def test_what_was_typed_before_the_ask_is_thrown_away() -> None:
-    import pty
-
+    pty = pytest.importorskip("pty")
     keyboard, terminal = pty.openpty()
     reader = os.fdopen(terminal, encoding="utf-8")
 
@@ -286,3 +288,163 @@ def test_standard_output_is_flushed_before_the_ask(monkeypatch: pytest.MonkeyPat
     assert order.index("printed turns flushed") < order.index("asked")
     monkeypatch.setattr("sys.stdout", None)
     take("Ok.\n\n", [OPENING])  # no standard output at all is fine
+
+
+@pytest.fixture
+def keyboard() -> Iterator[tuple[int, TextIO]]:
+    """A real terminal: the keys typed on it, and the stream the person's turn is read from."""
+    pty = pytest.importorskip("pty")
+    keys, terminal = pty.openpty()
+    reader = os.fdopen(terminal, encoding="utf-8")
+    yield keys, reader
+    reader.close()
+    os.close(keys)
+
+
+class Typist(Terminal):
+    """What the person sees; it types `keys` at the ask for their turn, and `later` after it."""
+
+    def __init__(
+        self, keyboard: int, keys: bytes = b"", later: tuple[float, bytes] | None = None
+    ) -> None:
+        super().__init__()
+        self.keyboard = keyboard
+        self.keys = keys
+        self.later = later
+        self.timers: list[threading.Timer] = []
+
+    def write(self, text: str) -> int:
+        """Show the text, and type the keys if it's the ask."""
+        if ", your turn" in text:
+            if self.keys:
+                os.write(self.keyboard, self.keys)
+            if self.later:
+                seconds, keys = self.later
+                self.timers.append(threading.Timer(seconds, os.write, (self.keyboard, keys)))
+                self.timers[-1].start()
+        return super().write(text)
+
+
+def test_with_a_wait_a_turn_no_one_starts_passes(keyboard: tuple[int, TextIO]) -> None:
+    keys, reader = keyboard
+    screen = Typist(keys)
+    started = time.monotonic()
+    turn = HumanBackend(input=reader, output=screen).run(person(wait=0.2), [OPENING], ())
+    assert turn.text == ""
+    assert time.monotonic() - started >= 0.2
+    assert "Send your first line within 0.2 seconds, or it passes." in screen.getvalue()
+    assert screen.getvalue().endswith(
+        "\njohn: no line in 0.2 seconds; your turn passes, and anything half typed is gone.\n"
+    )
+
+
+def test_a_turn_started_within_the_wait_has_as_long_as_it_takes(
+    keyboard: tuple[int, TextIO],
+) -> None:
+    keys, reader = keyboard
+    typist = Typist(keys, b"First this.\n", later=(0.5, b"Then this.\n\n"))
+    try:
+        turn = HumanBackend(input=reader, output=typist).run(person(wait=0.2), [OPENING], ())
+    finally:
+        for timer in typist.timers:
+            timer.join()
+    assert turn.text == "First this.\nThen this."
+
+
+def test_a_blank_line_within_the_wait_passes_at_once(keyboard: tuple[int, TextIO]) -> None:
+    keys, reader = keyboard
+    screen = Typist(keys, b"\n")
+    started = time.monotonic()
+    turn = HumanBackend(input=reader, output=screen).run(person(wait=30), [OPENING], ())
+    assert turn.text == ""
+    assert time.monotonic() - started < 5
+    assert "no line in" not in screen.getvalue()
+
+
+def test_a_line_half_typed_when_the_wait_runs_out_is_thrown_away(
+    keyboard: tuple[int, TextIO],
+) -> None:
+    keys, reader = keyboard
+    human = HumanBackend(input=reader, output=Typist(keys, b"half a th"))
+    assert human.run(person(wait=0.2), [OPENING], ()).text == ""
+    os.write(keys, b"\n")
+    assert reader.readline() == "\n"
+
+
+def test_a_person_whose_turn_went_by_is_asked_again(keyboard: tuple[int, TextIO]) -> None:
+    keys, reader = keyboard
+    screen = Typist(keys)
+    human = HumanBackend(input=reader, output=screen)
+    said = [OPENING]
+    said.append(Message("john", human.run(person(wait=0.2), said, ()).text))
+    said.append(Message("builder", "Anyone?"))
+    screen.keys = b"Here now.\n\n"
+    assert human.run(person(wait=0.2), said, ()).text == "Here now."
+
+
+def test_without_a_wait_the_ask_names_no_time() -> None:
+    _, shown = take("Ok.\n\n", [OPENING])
+    assert "Send your first line" not in shown
+
+
+def test_check_takes_a_wait_at_a_terminal_it_can_watch(keyboard: tuple[int, TextIO]) -> None:
+    keys, reader = keyboard
+    human = HumanBackend(input=reader, output=Typist(keys))
+    human.check(person(wait=60))
+    human.check(person(wait=0.5))
+
+
+@pytest.mark.parametrize(
+    "wait",
+    [0, -1, True, "60", None, float("nan"), float("inf"), MAX_WAIT + 1, 10_000_000_000, 10**400],
+)
+def test_a_wait_is_a_number_of_seconds_above_zero(wait: object) -> None:
+    spec = parse_spec(
+        {"name": "john", "backend": "human", "instructions": "Hi.", "options": {"wait": wait}}
+    )
+    message = rf"john: 'options.wait' is a number of seconds above zero, up to {MAX_WAIT}"
+    with pytest.raises(SpecError, match=message):
+        HumanBackend(input=Terminal(""), output=Terminal()).check(spec)
+    with pytest.raises(SpecError, match=message):
+        take("x\n\n", [OPENING], spec)
+
+
+def test_a_wait_on_a_stream_that_cant_be_watched_is_refused() -> None:
+    human = HumanBackend(input=Terminal("Hello.\n\n"), output=Terminal())
+    with pytest.raises(BackendUnavailable, match="john: standard input can't be watched"):
+        human.check(person(wait=60))
+    with pytest.raises(BackendUnavailable, match="john: standard input can't be watched"):
+        human.run(person(wait=60), [OPENING], ())
+
+
+def test_the_options_refused_name_both_a_person_takes() -> None:
+    with pytest.raises(SpecError, match="a person takes only 'show' and 'wait'"):
+        take("x\n\n", [OPENING], person(shw=False))
+
+
+def test_the_end_of_input_within_the_wait_means_the_person_has_gone(
+    keyboard: tuple[int, TextIO],
+) -> None:
+    keys, reader = keyboard
+    human = HumanBackend(input=reader, output=Typist(keys, b"\x04"))  # Ctrl-D
+    with pytest.raises(TurnFailed, match="john: the input ended"):
+        human.run(person(wait=30), [OPENING], ())
+    with pytest.raises(TurnFailed, match="john: gone"):
+        human.run(person(wait=30), [OPENING], ())
+
+
+def test_the_longest_wait_is_taken(keyboard: tuple[int, TextIO]) -> None:
+    keys, reader = keyboard
+    HumanBackend(input=reader, output=Typist(keys)).check(person(wait=MAX_WAIT))
+
+
+@pytest.mark.parametrize(
+    ("wait", "said"), [(1, "1 second"), (120, "120 seconds"), (0.1234567, "0.1234567 seconds")]
+)
+def test_the_wait_is_shown_as_it_was_given(
+    keyboard: tuple[int, TextIO], wait: float, said: str
+) -> None:
+    keys, reader = keyboard
+    screen = Typist(keys, b"Ok.\n\n")
+    HumanBackend(input=reader, output=screen).run(person(wait=wait), [OPENING], ())
+    assert f"Send your first line within {said}, or it passes." in screen.getvalue()

@@ -18,6 +18,13 @@ each turn as it's taken; the brief and the ask stay, and standard output is flus
 so the host's turns are on screen first. The spec's model and capabilities and the tools granted
 for the turn are ignored: a person brings their own.
 
+`options.wait` is how many seconds the person has to send their first line, up to `MAX_WAIT`; left
+out, the turn waits as long as it takes. The clock stops at that line: the terminal hands input
+over a line at a time, at Enter, and a person who has sent one has as long as they need. With no
+line by then, the turn passes and the person is told; a line half typed is thrown away. The wait
+watches standard input with `select`, which can't watch Windows' console; there the check and the
+run refuse a wait.
+
 The person reads standard error and types on standard input, so standard output carries only what
 the caller prints. A message is shown with its control characters taken out and its later lines
 indented, so no message can pass for another speaker's line or work the terminal. The check and the
@@ -27,6 +34,7 @@ run refuse when either stream isn't a terminal: no one is there to ask, or they 
 from __future__ import annotations
 
 import re
+import select
 import sys
 from collections.abc import Sequence
 from typing import TextIO
@@ -36,18 +44,37 @@ from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Message, Turn
 
 NAME = "human"
-OPTIONS = frozenset({"show"})
+OPTIONS = frozenset({"show", "wait"})
+MAX_WAIT = 86_400  # seconds: the longest wait taken, a day
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # all but tab and newline
 
 
-def _shows_the_conversation(spec: AgentSpec) -> bool:
+def _options(spec: AgentSpec) -> tuple[bool, float | None]:
+    """Whether the person is shown the conversation, and how many seconds they have to start."""
     unknown = sorted(set(spec.options) - OPTIONS)
     if unknown:
-        raise SpecError(f"{spec.name}: unknown option {unknown[0]!r}; a person takes only 'show'")
+        raise SpecError(
+            f"{spec.name}: unknown option {unknown[0]!r}; a person takes only 'show' and 'wait'"
+        )
     show = spec.options.get("show", True)
     if not isinstance(show, bool):
         raise SpecError(f"{spec.name}: 'options.show' is true or false")
-    return show
+    if "wait" not in spec.options:
+        return show, None
+    wait = spec.options["wait"]
+    # compared as given, before any conversion: NaN fails both comparisons, an int too big for a
+    # float compares exactly, and nothing past MAX_WAIT reaches select, which can't take it
+    if isinstance(wait, bool) or not isinstance(wait, int | float) or not 0 < wait <= MAX_WAIT:
+        raise SpecError(
+            f"{spec.name}: 'options.wait' is a number of seconds above zero, up to {MAX_WAIT}"
+        )
+    return show, float(wait)
+
+
+def _seconds(wait: float) -> str:
+    """The wait as the spec gave it: 120 seconds, 0.25 seconds, 1 second."""
+    shown = str(int(wait)) if wait.is_integer() else repr(wait)
+    return "1 second" if wait == 1 else f"{shown} seconds"
 
 
 def _terminal(stream: TextIO | None) -> bool:
@@ -55,6 +82,21 @@ def _terminal(stream: TextIO | None) -> bool:
         return stream is not None and stream.isatty()
     except (ValueError, OSError):  # closed
         return False
+
+
+def _watchable(reader: TextIO) -> bool:
+    """Whether `select` can watch the stream for the person's first line."""
+    try:
+        select.select([reader], [], [], 0)
+    except (OSError, ValueError, TypeError):  # no file behind it, or a console select can't watch
+        return False
+    return True
+
+
+def _sends_a_line_within(reader: TextIO, wait: float) -> bool:
+    """Whether the person's first line arrives within the wait: a line, at Enter, not a key."""
+    ready, _, _ = select.select([reader], [], [], wait)
+    return bool(ready)
 
 
 def _discard_typed_ahead(reader: TextIO) -> None:
@@ -88,7 +130,7 @@ class HumanBackend:
         self._output = output
         self._gone: set[str] = set()
 
-    def _streams(self, spec: AgentSpec) -> tuple[TextIO, TextIO]:
+    def _streams(self, spec: AgentSpec, wait: float | None) -> tuple[TextIO, TextIO]:
         reader = self._input or sys.stdin
         writer = self._output or sys.stderr
         if not _terminal(reader):
@@ -99,21 +141,26 @@ class HumanBackend:
             raise BackendUnavailable(
                 f"{spec.name}: standard error isn't a terminal, so the person wouldn't see the ask"
             )
+        if wait is not None and not _watchable(reader):
+            raise BackendUnavailable(
+                f"{spec.name}: standard input can't be watched for a first line here; leave out"
+                " 'options.wait'"
+            )
         return reader, writer
 
     def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
         """Refuse a bad option, and refuse when no one is at a terminal. Tools are ignored."""
         del tools
-        _shows_the_conversation(spec)
-        self._streams(spec)
+        _, wait = _options(spec)
+        self._streams(spec, wait)
 
     def run(
         self, spec: AgentSpec, messages: Sequence[Message], tools: Sequence[Capability]
     ) -> Turn:
         """Show the person what's new, ask for their turn, and read it."""
         del tools
-        show = _shows_the_conversation(spec)
-        reader, writer = self._streams(spec)
+        show, wait = _options(spec)
+        reader, writer = self._streams(spec, wait)
         if spec.name in self._gone:
             raise TurnFailed(f"{spec.name}: gone since the input ended")
         spoke = [i for i, message in enumerate(messages) if message.speaker == spec.name]
@@ -125,8 +172,19 @@ class HumanBackend:
         if sys.stdout is not None:
             sys.stdout.flush()  # the caller's printed turns, on screen before the ask
         _discard_typed_ahead(reader)
-        writer.write(f"{spec.name}, your turn. A blank line ends it, and one on its own passes.\n")
+        ask = f"{spec.name}, your turn. A blank line ends it, and one on its own passes."
+        if wait is not None:
+            ask += f" Send your first line within {_seconds(wait)}, or it passes."
+        writer.write(ask + "\n")
         writer.flush()
+        if wait is not None and not _sends_a_line_within(reader, wait):
+            _discard_typed_ahead(reader)  # a line half typed, never sent
+            writer.write(
+                f"\n{spec.name}: no line in {_seconds(wait)}; your turn passes, and anything half"
+                " typed is gone.\n"
+            )
+            writer.flush()
+            return Turn(text="", model=NAME)
         lines: list[str] = []
         while True:
             line = reader.readline()

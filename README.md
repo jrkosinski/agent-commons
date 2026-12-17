@@ -224,8 +224,19 @@ The person reads standard error and types on standard input, so standard output 
 the calling program prints. A message's control characters are taken out and its later lines
 indented, so it can't pass for another speaker's line or work the terminal. When either stream
 isn't a terminal, there's no one to ask or they wouldn't see the ask: the check and the run raise
-`BackendUnavailable`. The spec's model and capabilities and a turn's tools are ignored. A turn
-waits as long as the person takes.
+`BackendUnavailable`. The spec's model and capabilities and a turn's tools are ignored.
+
+`options.wait` gives the person that many seconds to send their first line, up to `MAX_WAIT`, and
+the ask says so; left out, the turn waits as long as they take. The clock stops at that line: the
+terminal hands input over a line at a time, at Enter, and a person who has sent one has as long as
+they need. With no line by then, the turn passes and the person is told, and a line half typed is
+thrown away. The wait watches standard input with `select`, which can't watch Windows' console;
+there the check and the run refuse a wait.
+
+```yaml
+options:
+  wait: 120                     # seconds to send a first line, or the turn passes
+```
 
 ## Command Line
 
