@@ -7,6 +7,8 @@ its GitHub release notes.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
 ### Added
 
 - The `human` backend: a person takes the turn at the terminal. They're shown their brief once and
@@ -69,7 +71,9 @@ its GitHub release notes.
   so the registry's `backends()` keeps its name once one of them is imported. The entry point group
   is still `agent_commons.backends`
 
-## [0.0.1] - 2026-12-12
+## 0.0.1 - 2026-12-12
+
+Never tagged or published: 0.1.0 is the first release on PyPI, and carries these too.
 
 The first version, as the repo started.
 
@@ -85,5 +89,5 @@ The first version, as the repo started.
 - The tooling: uv, ruff, mypy strict, pytest with the network blocked, pre-commit with gitleaks,
   CI on every pull request, Dependabot, and a tag-driven release through trusted publishing
 
-[Unreleased]: https://github.com/jrkosinski/agent-commons/compare/v0.0.1...HEAD
-[0.0.1]: https://github.com/jrkosinski/agent-commons/releases/tag/v0.0.1
+[Unreleased]: https://github.com/jrkosinski/agent-commons/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jrkosinski/agent-commons/releases/tag/v0.1.0
