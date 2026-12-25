@@ -1,0 +1,35 @@
+name: Bug
+description: A backend, the spec or the command does something wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: happened
+    attributes:
+      label: What Happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "The release (`uv pip list` or `pip list` names it), or the commit you're on (`git rev-parse --short HEAD`)."
+    validations:
+      required: true
+  - type: input
+    id: backend
+    attributes:
+      label: Backend
+      description: The spec's `backend` (scripted, claude, pydantic-ai, pod, human, or one from another package), and its model, if the bug involves one.
+  - type: textarea
+    id: spec
+    attributes:
+      label: The Spec
+      description: Cut down to what shows the bug. Leave out keys and anything private.
+      render: yaml
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The error or the turn that came back.
+      render: text

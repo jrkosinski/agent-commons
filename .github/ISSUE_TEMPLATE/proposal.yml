@@ -1,0 +1,29 @@
+name: Proposal
+description: A change bigger than a fix, before the code
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        The package reads a spec, finds a backend and runs a turn. Serving and scheduling belong to
+        the packages that use it; [CONTRIBUTING](https://github.com/jrkosinski/agent-commons/blob/main/CONTRIBUTING.md#whats-in-scope)
+        has the scope.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The Problem
+      description: What a spec or a backend can't do now, or does badly, and who runs into it.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: The Change
+      description: What you'd change, and how a spec would show it.
+    validations:
+      required: true
+  - type: textarea
+    id: other
+    attributes:
+      label: Other Ways
+      description: What else would solve it, and why this one.
