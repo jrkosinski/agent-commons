@@ -28,8 +28,6 @@ a change answers it.
 - **Message roles, settled for now.** The speaker on a `Message` was enough: the pydantic-ai backend
   tells the conversation from the agent's side (its turns as responses, the rest as named user
   messages) and says so in the instructions. A backend that needs a role hint hasn't appeared
-- **Main isn't protected.** The rules in `CONTRIBUTING.md` are held by review until branch
-  protection is switched on, which needs the first CI run so the check names exist
 - **PyPI's trusted publisher isn't set up.** The release workflow is ready; PyPI has to be told
   the project (`agentcommons`), the repo, the workflow and the environment before the first tag
 - **Trace ids, settled for pods and Claude Code.** `Turn` still reports no trace, and needn't: a

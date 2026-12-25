@@ -7,6 +7,12 @@ its GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Main protected: changes only through pull requests whose CI checks pass, and release tags made
+  only by an admin, as GitHub rulesets in `.github/rulesets/`; the `pypi` environment deploys only
+  from a release tag
+
 ## [0.1.0] - 2026-12-25
 
 ### Added
