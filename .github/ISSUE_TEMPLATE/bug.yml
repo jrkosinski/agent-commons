@@ -13,16 +13,14 @@ body:
     id: version
     attributes:
       label: Version
-      description: "`pip show agentcommons`, or the commit you're on."
+      description: "The release (`uv pip list` or `pip list` names it), or the commit you're on (`git rev-parse --short HEAD`)."
     validations:
       required: true
   - type: input
     id: backend
     attributes:
       label: Backend
-      description: The spec's `backend` (scripted, claude, pydantic-ai, pod, human, or one from another package), and its model.
-    validations:
-      required: true
+      description: The spec's `backend` (scripted, claude, pydantic-ai, pod, human, or one from another package), and its model, if the bug involves one.
   - type: textarea
     id: spec
     attributes:

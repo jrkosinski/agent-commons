@@ -6,7 +6,8 @@ body:
     attributes:
       value: >-
         The package reads a spec, finds a backend and runs a turn. Serving and scheduling belong to
-        the packages that use it; CONTRIBUTING.md has the scope.
+        the packages that use it; [CONTRIBUTING](https://github.com/jrkosinski/agent-commons/blob/main/CONTRIBUTING.md#whats-in-scope)
+        has the scope.
   - type: textarea
     id: problem
     attributes:

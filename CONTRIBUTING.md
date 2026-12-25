@@ -1,12 +1,12 @@
 # Contributing
 
-Issues and pull requests are welcome. This page says what's in scope, how a change gets in, what
-the checks enforce and what review looks for. The setup commands are in the README's Development section;
-the first commit after `pre-commit install` builds gitleaks, the secret scan, with a Go toolchain
-pre-commit downloads for it, which takes a minute, once.
+Issues and pull requests are welcome. This page says what's in scope, how a change gets in, what the
+checks enforce and what review looks for. The setup commands are in the README's Development
+section; the first commit after `pre-commit install` builds gitleaks, the secret scan, with a Go
+toolchain pre-commit downloads for it, which takes a minute, once.
 
-Working on the code needs no Claude login and no model key. The tests run every backend as a fake
-or on recorded responses, and a contributor can try the backends this far without one:
+Working on the code needs no Claude login and no model key: the tests run every backend as a fake
+or on recorded responses. Trying a backend by hand needs:
 
 - `scripted` and `human` need nothing (`uv run agent-commons run examples/greeter/agent.yaml
   "welcome" --as host`)
@@ -15,7 +15,7 @@ or on recorded responses, and a contributor can try the backends this far withou
 - `claude` needs Claude Code installed and logged in
 - `pod` needs context-pods, which isn't public yet
 
-## What's In Scope
+## What's in Scope
 
 The package reads a spec, finds a backend and runs a turn: one spec, one interface, and the
 backends as plugins. Serving, scheduling and platform concerns belong to the packages that use it
@@ -42,10 +42,10 @@ A first pull request's checks don't start by themselves. GitHub holds a first-ti
 run until the maintainer approves it, and the checks show as waiting until then.
 
 The maintainer keeps the records. A decision about the architecture, the tooling or the process
-becomes a short dated record in `docs/decisions/`, and what a change leaves open goes in
-`UNKNOWNS.md` under the date. Both are written from the pull request's description, which is why it
-should say what the change decided and what it left open. A contributor may propose a record in the
-pull request, and doesn't have to.
+becomes a short dated record in `docs/decisions/`, numbered after the last one, and what a change
+leaves open goes in `UNKNOWNS.md` under the date. Both are written from the pull request's
+description, which is why it should say what the change decided and what it left open. A contributor
+may propose a record in the pull request, and doesn't have to.
 
 ## Prose
 
