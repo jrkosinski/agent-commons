@@ -1,6 +1,6 @@
 # 0004: The Distribution Is `agentcommons`, the Repo Is `agent-commons`
 
-Decided 2026-12-12.
+Decided 2026-12-12. Replaced by 0015 on 2026-12-26: PyPI refused `agentcommons`.
 
 ## Decision
 

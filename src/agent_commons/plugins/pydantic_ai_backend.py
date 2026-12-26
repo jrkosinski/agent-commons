@@ -39,8 +39,8 @@ refused with `BackendUnavailable` too, at the check and the run. A run that fail
 won't start, a model out of retries) raises `TurnFailed`. `run` works inside a running event loop
 too, on a thread of its own.
 
-Needs the extra: `pip install agentcommons[pydantic-ai]`. pydantic-ai checks for updates and prints
-a banner unless told not to; importing this module tells it not to, since an agent runtime
+Needs the extra: `pip install agents-commons[pydantic-ai]`. pydantic-ai checks for updates and
+prints a banner unless told not to; importing this module tells it not to, since an agent runtime
 shouldn't call home. A program that imports pydantic-ai itself before this module sets
 `PYDANTIC_AI_NO_BANNER` and `PYDANTIC_AI_NO_VERSION_CHECK` itself.
 """
@@ -100,7 +100,7 @@ def _pydantic_ai() -> Any:
         import pydantic_ai.messages
     except ImportError as error:
         raise BackendUnavailable(
-            f"the {NAME} backend needs the extra: pip install 'agentcommons[{NAME}]'"
+            f"the {NAME} backend needs the extra: pip install 'agents-commons[{NAME}]'"
         ) from error
     return pydantic_ai
 
@@ -188,7 +188,8 @@ def _toolset(server: StdioServer, name: str) -> Any:
         from pydantic_ai.mcp import MCPToolset
     except ImportError as error:
         raise BackendUnavailable(
-            f"{name}: an MCP server over stdio needs the extra: pip install 'agentcommons[{NAME}]'"
+            f"{name}: an MCP server over stdio needs the extra: "
+            f"pip install 'agents-commons[{NAME}]'"
         ) from error
     transport = StdioTransport(
         server.command, list(server.args), env=dict(server.env) or None, cwd=server.cwd

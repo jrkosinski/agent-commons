@@ -27,7 +27,7 @@ from .registry import (
 from .spec import AgentSpec, Capability, SpecError, parse_spec, read_spec
 from .turn import Action, Message, Turn, Usage
 
-__version__ = version("agentcommons")
+__version__ = version("agents-commons")
 
 __all__ = [
     "Action",

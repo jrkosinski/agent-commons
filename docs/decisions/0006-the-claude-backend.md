@@ -26,7 +26,7 @@ they need no approval inside the folder the agent runs in, and outside it they g
 - `claude -p` takes one prompt, so the conversation travels as text. Claude Code's session resume
   could carry it instead, but each agent would then hold state between turns, which the interface
   doesn't have
-- context-pods isn't on PyPI, and agentcommons can't be published with a git dependency. The
+- context-pods isn't on PyPI, and agents-commons can't be published with a git dependency. The
   module is small and John's own
 - An empty folder by default means `Read` and `Grep`, when granted, find nothing they weren't
   pointed at

@@ -1,5 +1,5 @@
 [project]
-name = "agentcommons"
+name = "agents-commons"
 version = "0.1.0"
 description = "Builds an agent from one YAML spec and runs it for a turn, whatever runs it underneath."
 readme = "README.md"
