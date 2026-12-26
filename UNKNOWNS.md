@@ -29,9 +29,9 @@ a change answers it.
   tells the conversation from the agent's side (its turns as responses, the rest as named user
   messages) and says so in the instructions. A backend that needs a role hint hasn't appeared
 - **PyPI's trusted publisher isn't set up.** The release workflow is ready; PyPI has to be told
-  the project (`agents-commons`), the repo, the workflow and the environment before the first tag.
-  PyPI refused the first name, `agentcommons`, as too similar to another project's (decision 0015,
-  26 December)
+  the project (`agents-commons`), the repo, the workflow and the environment before the `v0.1.0`
+  tag is pushed again. PyPI refused the first name, `agentcommons`, as too similar to another
+  project's (decision 0015, 26 December)
 - **Trace ids, settled for pods and Claude Code.** `Turn` still reports no trace, and needn't: a
   turn run inside an OpenTelemetry span gives the span to the pod (decision 0008) or to Claude Code
   (decision 0010), whose own telemetry then names it as the parent. The pydantic-ai backend doesn't
