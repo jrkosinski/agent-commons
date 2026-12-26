@@ -30,9 +30,9 @@ The spec, the interface, the registry, the command line, and five backends: `scr
 `pydantic-ai`, `claude`, `pod` and `human`. The claude and pod backends have made real calls; the
 pydantic-ai backend has run on pydantic-ai's offline models only so far.
 
-Install with `pip install agents-commons` once it's on PyPI, `agents-commons[pydantic-ai]` for the
-pydantic-ai backend, or `agents-commons[pod]` for the pod backend. The repo is `agent-commons` and
-the import is `agent_commons`; PyPI had `agent-commons` already (`docs/decisions/0015`).
+Install with `pip install agents-commons`, `agents-commons[pydantic-ai]` for the pydantic-ai
+backend, or `agents-commons[pod]` for the pod backend. The repo is `agent-commons` and the import is
+`agent_commons`; PyPI had `agent-commons` already (`docs/decisions/0015`).
 
 ## The Spec
 
