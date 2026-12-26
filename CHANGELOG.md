@@ -7,16 +7,15 @@ its GitHub release notes.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-26
+
 ### Added
 
+- The package on PyPI is `agents-commons`. PyPI refused `agentcommons`, the name until now, as too
+  similar to another project's; the import is still `agent_commons`
 - Main protected: changes only through pull requests whose CI checks pass, and release tags made
   only by an admin, as GitHub rulesets in `.github/rulesets/`; the `pypi` environment deploys only
   from a release tag
-
-## [0.1.0] - 2026-12-25
-
-### Added
-
 - The `human` backend: a person takes the turn at the terminal. They're shown their brief once and
   what was said since they last spoke, and type their turn, ended by a blank line; a blank line on
   its own passes, and the end of input means they've gone. What was typed before the ask is thrown

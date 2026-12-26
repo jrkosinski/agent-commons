@@ -57,7 +57,7 @@ DEFAULT_COMMAND = "pod-server"
 DEFAULT_TIMEOUT = ANSWER_TIMEOUT
 OPTIONS = frozenset({"pod", "url", "command", "env", "headers", "timeout"})
 MODEL_ENV = "POD_MODEL"  # what pod-server reads for the model its ask runs on
-NEEDS_EXTRA = f"the {NAME} backend needs the mcp package: pip install 'agentcommons[pod]'"
+NEEDS_EXTRA = f"the {NAME} backend needs the mcp package: pip install 'agents-commons[pod]'"
 CALL_HEADER = "x-pod-call"  # where a running pod server reads a call's own values, as JSON
 
 QUESTION = """{instructions}

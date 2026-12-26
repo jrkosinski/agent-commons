@@ -240,7 +240,7 @@ def test_instrument_option_switches_pydantic_ai_instrumentation_on(
 
 def test_missing_pydantic_ai_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "pydantic_ai", None)  # makes `import pydantic_ai` fail
-    with pytest.raises(BackendUnavailable, match=r"pip install 'agentcommons\[pydantic-ai\]'"):
+    with pytest.raises(BackendUnavailable, match=r"pip install 'agents-commons\[pydantic-ai\]'"):
         PydanticAIBackend().run(SKEPTIC, [], ())
 
 
@@ -355,7 +355,7 @@ def test_check_builds_the_agent_with_the_turns_tools() -> None:
 
 def test_check_needs_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "pydantic_ai", None)
-    with pytest.raises(BackendUnavailable, match=r"pip install 'agentcommons\[pydantic-ai\]'"):
+    with pytest.raises(BackendUnavailable, match=r"pip install 'agents-commons\[pydantic-ai\]'"):
         PydanticAIBackend().check(SKEPTIC)
 
 
@@ -617,7 +617,7 @@ def test_a_stdio_server_without_fastmcp_is_backend_unavailable(
 ) -> None:
     monkeypatch.setitem(sys.modules, "fastmcp.client.transports", None)
     spec = _stdio_agent(tmp_path, {"command": "s"})
-    with pytest.raises(BackendUnavailable, match=r"^archivist: .*pip install 'agentcommons"):
+    with pytest.raises(BackendUnavailable, match=r"^archivist: .*pip install 'agents-commons"):
         PydanticAIBackend().check(spec)
 
 

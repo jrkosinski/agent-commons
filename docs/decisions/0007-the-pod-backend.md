@@ -19,7 +19,7 @@ imported.
 - John's call, 12 December: `ask` with the transcript in works with every pod there is. A `speak`
   tool made for conversations would fit better, but it means a change to context-pods first, and
   nothing yet shows `ask` falls short
-- John's call, 12 December: context-pods isn't on PyPI, and agentcommons can't be published with a
+- John's call, 12 December: context-pods isn't on PyPI, and agents-commons can't be published with a
   git dependency. A pod is an MCP server, and its `ask` takes one text input, so the client is small
 - The whole transcript goes in each turn, as it does for the other backends. Whether an agent should
   see a window of it instead is still open, and belongs to the conversation that calls the backend

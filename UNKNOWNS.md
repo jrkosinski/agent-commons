@@ -17,7 +17,7 @@ a change answers it.
   unlisted; that hasn't been run
 - **The claude backend's dependency, settled.** The command builder is adapted from context-pods'
   `claude.py` into the backend. context-pods isn't on PyPI, and a git dependency would keep
-  agentcommons off it. The two copies can drift; when context-pods is published, the backend could
+  agents-commons off it. The two copies can drift; when context-pods is published, the backend could
   depend on it instead
 - **A long conversation through the claude backend.** The whole transcript goes in on every turn,
   as text, with no caching across turns. Fine for short moots; a long one will want a window or
@@ -29,7 +29,9 @@ a change answers it.
   tells the conversation from the agent's side (its turns as responses, the rest as named user
   messages) and says so in the instructions. A backend that needs a role hint hasn't appeared
 - **PyPI's trusted publisher isn't set up.** The release workflow is ready; PyPI has to be told
-  the project (`agentcommons`), the repo, the workflow and the environment before the first tag
+  the project (`agents-commons`), the repo, the workflow and the environment before the first tag.
+  PyPI refused the first name, `agentcommons`, as too similar to another project's (decision 0015,
+  26 December)
 - **Trace ids, settled for pods and Claude Code.** `Turn` still reports no trace, and needn't: a
   turn run inside an OpenTelemetry span gives the span to the pod (decision 0008) or to Claude Code
   (decision 0010), whose own telemetry then names it as the parent. The pydantic-ai backend doesn't

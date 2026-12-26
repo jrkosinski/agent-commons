@@ -145,7 +145,7 @@ def test_bytes_on_stderr_that_are_not_text_still_fail_the_turn(tmp_path: Path) -
 def test_check_needs_the_extra(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_pod(tmp_path)
     monkeypatch.setitem(sys.modules, "mcp", None)
-    with pytest.raises(BackendUnavailable, match=r"agentcommons\[pod\]"):
+    with pytest.raises(BackendUnavailable, match=r"agents-commons\[pod\]"):
         PodBackend().check(spec_in(tmp_path))
 
 
@@ -206,7 +206,7 @@ def test_without_mcp_the_backend_says_which_extra(
 ) -> None:
     fake_pod(tmp_path)
     monkeypatch.setitem(sys.modules, "mcp", None)
-    with pytest.raises(BackendUnavailable, match=r"agentcommons\[pod\]"):
+    with pytest.raises(BackendUnavailable, match=r"agents-commons\[pod\]"):
         PodBackend().run(spec_in(tmp_path), CONVERSATION, ())
 
 

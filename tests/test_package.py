@@ -19,6 +19,22 @@ def test_version_is_the_declared_one() -> None:
     assert agent_commons.__version__ == declared
 
 
+def test_the_name_is_the_one_everything_else_uses() -> None:
+    """The name PyPI knows the package by (decision 0015), wherever it's written out."""
+    with (ROOT / "pyproject.toml").open("rb") as file:
+        name = tomllib.load(file)["project"]["name"]
+    assert name == "agents-commons"
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert f"https://pypi.org/project/{name}/" in workflow
+    source = (ROOT / "src/agent_commons").rglob("*.py")
+    said = [m for path in source for m in re.findall(r"pip install '?([\w-]+)", path.read_text())]
+    assert said
+    assert set(said) == {name}
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"pip install {name}" in readme
+    assert "agentcommons" not in readme + workflow
+
+
 def test_the_package_ships_its_types() -> None:
     assert (Path(agent_commons.__file__).parent / "py.typed").exists()
 

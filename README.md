@@ -30,9 +30,9 @@ The spec, the interface, the registry, the command line, and five backends: `scr
 `pydantic-ai`, `claude`, `pod` and `human`. The claude and pod backends have made real calls; the
 pydantic-ai backend has run on pydantic-ai's offline models only so far.
 
-Install with `pip install agentcommons` once it's on PyPI, `agentcommons[pydantic-ai]` for the
-pydantic-ai backend, or `agentcommons[pod]` for the pod backend; the repo is `agent-commons`, and PyPI had that name already
-(`docs/decisions/0004`).
+Install with `pip install agents-commons` once it's on PyPI, `agents-commons[pydantic-ai]` for the
+pydantic-ai backend, or `agents-commons[pod]` for the pod backend. The repo is `agent-commons` and
+the import is `agent_commons`; PyPI had `agent-commons` already (`docs/decisions/0015`).
 
 ## The Spec
 
@@ -293,7 +293,7 @@ that isn't on main, a tag that doesn't match the version, and a version with no 
 Then it builds the package, checks its metadata, publishes it to PyPI through trusted publishing,
 and creates the GitHub release with the changelog section as its notes. `docs/decisions/0003` says
 why it works this way. PyPI has to know the publisher before the first release: project
-`agentcommons`, this repo, workflow `release.yml`, environment `pypi`.
+`agents-commons`, this repo, workflow `release.yml`, environment `pypi`.
 
 ## License
 

@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/agentcommons/
+      url: https://pypi.org/project/agents-commons/
     # The only job that can get a PyPI token: trusted publishing exchanges this job's identity for
     # one, scoped to this repo, this workflow and this environment.
     permissions:
