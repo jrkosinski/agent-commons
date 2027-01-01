@@ -67,6 +67,38 @@ def test_the_lines_up_to_a_blank_line_are_the_turn() -> None:
     assert said.actions == ()
 
 
+def test_multiline_keeps_blank_lines_until_a_dot_on_its_own() -> None:
+    typed = Terminal("First.\r\n\r\n  .\n\nSecond.\n.\r\nnot read\n")
+    shown = Terminal()
+    turn = HumanBackend(input=typed, output=shown).run(person(multiline=True), [OPENING], ())
+    assert turn.text == "First.\n\n  .\n\nSecond."
+    assert typed.readline() == "not read\n"
+    assert "A dot on its own ends it, and a blank first line passes." in shown.getvalue()
+
+
+def test_multiline_still_passes_on_a_blank_first_line() -> None:
+    text, _ = take("   \nNext.\n", [OPENING], person(multiline=True))
+    assert text == ""
+
+
+def test_multiline_takes_what_was_typed_before_the_end_of_input() -> None:
+    text, _ = take("One.\n\nTwo.", [OPENING], person(multiline=True))
+    assert text == "One.\n\nTwo."
+    with pytest.raises(TurnFailed, match="john: the input ended"):
+        take("", [OPENING], person(multiline=True))
+
+
+def test_a_dot_is_text_without_multiline() -> None:
+    text, _ = take(".\n\nNext.\n", [OPENING], person(multiline=False))
+    assert text == "."
+
+
+@pytest.mark.parametrize("value", ["false", 1, None])
+def test_multiline_is_true_or_false(value: object) -> None:
+    with pytest.raises(SpecError, match=r"john: 'options\.multiline' is true or false"):
+        HumanBackend(input=Terminal(), output=Terminal()).check(person(multiline=value))
+
+
 def test_a_line_of_spaces_ends_the_turn_and_a_carriage_return_is_dropped() -> None:
     text, _ = take("One.\r\n   \nTwo.\n", [OPENING])
     assert text == "One."
@@ -417,8 +449,8 @@ def test_a_wait_on_a_stream_that_cant_be_watched_is_refused() -> None:
         human.run(person(wait=60), [OPENING], ())
 
 
-def test_the_options_refused_name_both_a_person_takes() -> None:
-    with pytest.raises(SpecError, match="a person takes only 'show' and 'wait'"):
+def test_the_options_refused_name_the_ones_a_person_takes() -> None:
+    with pytest.raises(SpecError, match="a person takes only 'show', 'wait' and 'multiline'"):
         take("x\n\n", [OPENING], person(shw=False))
 
 

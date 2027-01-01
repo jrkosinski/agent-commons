@@ -3,8 +3,8 @@
 For a conversation with a person in it, such as a moot with a seat for someone beside its agents.
 The spec's `name` is the person's name in the conversation, and its `instructions` are their
 brief, shown once before their first turn. Each turn shows what was said since the person last
-spoke (everything, before their first turn), asks for their turn by name, and reads lines until a
-blank line or the end of input. Anything typed before the ask is thrown away, since the person
+spoke (everything, before their first turn), asks for their turn by name, and reads lines.
+A blank line ends the turn by default. Input before the ask is discarded since the person
 hadn't yet seen what they were answering.
 
     name: john
@@ -17,6 +17,9 @@ theirs, without asking. `options.show: false` leaves out the conversation, for a
 each turn as it's taken; the brief and the ask stay, and standard output is flushed before the ask
 so the host's turns are on screen first. The spec's model and capabilities and the tools granted
 for the turn are ignored: a person brings their own.
+
+With `options.multiline: true`, a dot on a line of its own ends the turn. A blank first line
+still passes, but later blank lines stay in the turn so the person can paste several paragraphs.
 
 `options.wait` is how many seconds the person has to send their first line, up to `MAX_WAIT`; left
 out, the turn waits as long as it takes. The clock stops at that line: the terminal hands input
@@ -44,23 +47,27 @@ from ..spec import AgentSpec, Capability, SpecError
 from ..turn import Message, Turn
 
 NAME = "human"
-OPTIONS = frozenset({"show", "wait"})
+OPTIONS = frozenset({"show", "wait", "multiline"})
 MAX_WAIT = 86_400  # seconds: the longest wait taken, a day
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # all but tab and newline
 
 
-def _options(spec: AgentSpec) -> tuple[bool, float | None]:
-    """Whether the person is shown the conversation, and how many seconds they have to start."""
+def _options(spec: AgentSpec) -> tuple[bool, float | None, bool]:
+    """What to show, how long to wait for the first line and whether to keep blank lines."""
     unknown = sorted(set(spec.options) - OPTIONS)
     if unknown:
         raise SpecError(
-            f"{spec.name}: unknown option {unknown[0]!r}; a person takes only 'show' and 'wait'"
+            f"{spec.name}: unknown option {unknown[0]!r}; a person takes only 'show',"
+            " 'wait' and 'multiline'"
         )
     show = spec.options.get("show", True)
     if not isinstance(show, bool):
         raise SpecError(f"{spec.name}: 'options.show' is true or false")
+    multiline = spec.options.get("multiline", False)
+    if not isinstance(multiline, bool):
+        raise SpecError(f"{spec.name}: 'options.multiline' is true or false")
     if "wait" not in spec.options:
-        return show, None
+        return show, None, multiline
     wait = spec.options["wait"]
     # compared as given, before any conversion: NaN fails both comparisons, an int too big for a
     # float compares exactly, and nothing past MAX_WAIT reaches select, which can't take it
@@ -68,7 +75,7 @@ def _options(spec: AgentSpec) -> tuple[bool, float | None]:
         raise SpecError(
             f"{spec.name}: 'options.wait' is a number of seconds above zero, up to {MAX_WAIT}"
         )
-    return show, float(wait)
+    return show, float(wait), multiline
 
 
 def _seconds(wait: float) -> str:
@@ -151,7 +158,7 @@ class HumanBackend:
     def check(self, spec: AgentSpec, tools: Sequence[Capability] = ()) -> None:
         """Refuse a bad option, and refuse when no one is at a terminal. Tools are ignored."""
         del tools
-        _, wait = _options(spec)
+        _, wait, _ = _options(spec)
         self._streams(spec, wait)
 
     def run(
@@ -159,7 +166,7 @@ class HumanBackend:
     ) -> Turn:
         """Show the person what's new, ask for their turn, and read it."""
         del tools
-        show, wait = _options(spec)
+        show, wait, multiline = _options(spec)
         reader, writer = self._streams(spec, wait)
         if spec.name in self._gone:
             raise TurnFailed(f"{spec.name}: gone since the input ended")
@@ -172,7 +179,11 @@ class HumanBackend:
         if sys.stdout is not None:
             sys.stdout.flush()  # the caller's printed turns, on screen before the ask
         _discard_typed_ahead(reader)
-        ask = f"{spec.name}, your turn. A blank line ends it, and one on its own passes."
+        ask = f"{spec.name}, your turn. "
+        if multiline:
+            ask += "A dot on its own ends it, and a blank first line passes."
+        else:
+            ask += "A blank line ends it, and one on its own passes."
         if wait is not None:
             ask += f" Send your first line within {_seconds(wait)}, or it passes."
         writer.write(ask + "\n")
@@ -193,7 +204,10 @@ class HumanBackend:
                     self._gone.add(spec.name)
                     raise TurnFailed(f"{spec.name}: the input ended, and no one took the turn")
                 break
-            if not line.strip():
+            line = line.rstrip("\r\n")
+            if multiline and line == ".":
                 break
-            lines.append(line.rstrip("\r\n"))
+            if not line.strip() and (not multiline or not lines):
+                break
+            lines.append(line)
         return Turn(text="\n".join(lines), model=NAME)
