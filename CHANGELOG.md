@@ -7,6 +7,11 @@ its GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- With `options.multiline: true`, a person can paste several paragraphs and end the turn with
+  a dot on a line of its own
+
 ## [0.1.0] - 2026-12-26
 
 ### Added

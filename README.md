@@ -212,13 +212,17 @@ instructions: You're sitting in on the agents' discussion. Push them on cost.
 ```
 
 Each turn shows the person what was said since they last spoke (everything, before their first
-turn), asks for their turn by name, and reads lines until a blank line. Anything typed before the
-ask is thrown away, since the person hadn't seen what they'd be answering. A blank line on its own
+turn), asks for their turn by name, and reads until a blank line by default. Input before the
+ask is discarded since the person hasn't seen what they're answering. A blank line on its own
 passes: the turn is taken with nothing said. The end of input (Ctrl-D) with nothing typed means the
 person has gone: that turn fails with `TurnFailed`, and so does each later one of theirs, without
 asking. `options.show: false` leaves the conversation out, for a program that prints each turn
 itself, so the person doesn't read it twice; standard output is flushed before the ask, so those
-turns are on screen first. Any other option is refused.
+turns are on screen first.
+
+To paste several paragraphs, set `options.multiline: true`. End the turn with a dot (`.`) on a
+line by itself. A blank first line still passes. After the first line, blank lines stay in the
+turn. The end of input takes whatever's been typed.
 
 The person reads standard error and types on standard input, so standard output carries only what
 the calling program prints. A message's control characters are taken out and its later lines
